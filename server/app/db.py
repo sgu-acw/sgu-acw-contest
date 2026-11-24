@@ -82,6 +82,20 @@ def init_db() -> None:
                     "ADD COLUMN precheck_exempted BOOLEAN NOT NULL DEFAULT 0"
                 )
             )
+        if sess_cols and "visible_windows_json" not in sess_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contest_sessions "
+                    "ADD COLUMN visible_windows_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            )
+        if sess_cols and "current_url" not in sess_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contest_sessions "
+                    "ADD COLUMN current_url VARCHAR(512) NOT NULL DEFAULT ''"
+                )
+            )
 
 
 def get_session() -> Iterator[Session]:

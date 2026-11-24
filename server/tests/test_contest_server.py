@@ -310,8 +310,15 @@ def test_dual_presence_sync_screenshots_and_monitor_overview(client, proctor_hea
             "client_mono_ms": 65_000,
             "detector_status": "UNSUPPORTED",
             "detector_detail": "Wayland session",
-            "visible_count": 0,
-            "active_violations": [{"rule_id": "ai-chat", "title": "DeepSeek"}],
+            "visible_count": 2,
+            "visible_windows": [
+                {"pid": 1001, "process_name": "CLion", "title": "main.cpp"},
+                {"pid": 1002, "process_name": "ChatGPT", "title": "DeepSeek"},
+            ],
+            "active_violations": [
+                {"rule_id": "ai-chat", "process_name": "ChatGPT", "title": "DeepSeek"}
+            ],
+            "current_url": "https://ac.nowcoder.com/acm/contest/12345",
             "chain_head_hash": entries[-1]["entry_hash"],
             "chain_seq": 3,
         },
@@ -357,10 +364,13 @@ def test_dual_presence_sync_screenshots_and_monitor_overview(client, proctor_hea
     assert row["violation_count"] == 1
     assert row["detector_status"] == "UNSUPPORTED"
     assert row["screenshot_count"] == 1
+    assert row["visible_process_names"] == ["CLion", "ChatGPT"]
+    assert row["current_url"] == "https://ac.nowcoder.com/acm/contest/12345"
 
     detail = client.get(f"/api/monitor/sessions/{sid}", headers=proctor_headers).json()
     assert len(detail["events"]) == 3
     assert len(detail["screenshots"]) == 1
+    assert len(detail["session"]["visible_windows"]) == 2
 
     img_resp = client.get("/api/monitor/screenshots/shot-001", headers=proctor_headers)
     assert img_resp.status_code == 200

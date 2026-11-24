@@ -59,6 +59,8 @@ let latestScan: WindowScanResult | null = null
 let activeViolationKeys = new Set<string>()
 let sessionActive = false
 let inBrowserMode = false
+let offlineLocked = false
+let offlineSince: string | null = null
 let sessionPrecheckExempted = false
 let liveContestAllowBypass = false
 
@@ -76,7 +78,7 @@ function bypassSource(): 'contest_policy' | 'proctor_session' | null {
   return null
 }
 
-function applyRemoteFlags(res: RemotePollResult) {
+function handleConnectivityResult(res: RemotePollResult) {
   let changed = false
   if (typeof res.precheckExempted === 'boolean' && res.precheckExempted !== sessionPrecheckExempted) {
     sessionPrecheckExempted = res.precheckExempted
@@ -89,6 +91,41 @@ function applyRemoteFlags(res: RemotePollResult) {
     liveContestAllowBypass = res.contestAllowPrecheckBypass
     changed = true
   }
+
+  // 在线模式下：连续 2 次失联（约 6 秒）自动隐藏并锁定内嵌浏览器；恢复连线后自动解锁
+  if (syncEngine && syncEngine.getMode() === 'assisted' && sessionActive) {
+    const failures = syncEngine.getSnapshot().consecutive_failures
+    if (!res.ok && inBrowserMode && !offlineLocked && failures >= 2) {
+      offlineLocked = true
+      offlineSince = new Date().toISOString()
+      contestBrowser?.setVisible(false)
+      if (auditStore && presenceTracker) {
+        auditStore.append('OFFLINE_LOCKED', presenceTracker.nowMonoMs(), {
+          reason: res.error || 'heartbeat_unreachable',
+          consecutive_failures: failures,
+        })
+      }
+      changed = true
+    } else if (res.ok && offlineLocked) {
+      offlineLocked = false
+      const lostDurationMs = offlineSince
+        ? Math.max(0, Date.now() - new Date(offlineSince).getTime())
+        : 0
+      offlineSince = null
+      if (auditStore && presenceTracker) {
+        auditStore.append('OFFLINE_UNLOCKED', presenceTracker.nowMonoMs(), {
+          reason: 'reconnected',
+          offline_ms: lostDurationMs,
+        })
+      }
+      if (inBrowserMode) {
+        contestBrowser?.setVisible(true)
+      }
+      void syncEngine.flushPending()
+      changed = true
+    }
+  }
+
   if (changed) pushRuntimeState()
 }
 
@@ -141,6 +178,8 @@ function buildRuntimeSnapshot() {
     return {
       active: false,
       in_browser: false,
+      offline_locked: false,
+      offline_since: null,
       loaded_policy: loadedEnvelope?.policy ?? null,
       session: null,
       client_mono_ms: 0,
@@ -166,6 +205,8 @@ function buildRuntimeSnapshot() {
   return {
     active: sessionActive,
     in_browser: inBrowserMode,
+    offline_locked: offlineLocked,
+    offline_since: offlineSince,
     loaded_policy: loadedEnvelope?.policy ?? st.signed_policy.policy,
     session: st.session,
     client_mono_ms: presenceTracker.getTotalMonoMs(),
@@ -305,9 +346,11 @@ async function runOneWindowScan() {
       detectorStatus: result.detector_status,
       detectorDetail: result.detector_detail,
       visibleCount: result.visible_count,
+      visibleWindows: result.windows,
       activeViolations: result.matches,
+      currentUrl: contestBrowser?.getState().url || '',
     })
-    applyRemoteFlags(res)
+    handleConnectivityResult(res)
     await syncEngine.flushPending()
     await handleRemoteCommands(res.commands)
   }
@@ -375,20 +418,22 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
       detectorStatus: latestScan?.detector_status ?? 'OK',
       detectorDetail: latestScan?.detector_detail ?? '',
       visibleCount: latestScan?.visible_count ?? 0,
+      visibleWindows: latestScan?.windows ?? [],
       activeViolations: latestScan?.matches ?? [],
+      currentUrl: contestBrowser?.getState().url || '',
     })
-    applyRemoteFlags(res)
+    handleConnectivityResult(res)
     await syncEngine.flushPending()
     await handleRemoteCommands(res.commands)
     pushRuntimeState()
   }, hbMs)
 
-  // 在线模式下每 3 秒轻量化检查一次监考远程指令（如手动立即截图）与最新豁免状态
+  // 在线模式下每 3 秒轻量化检查一次监考远程指令、豁免状态与连线健康度（失联自动锁定浏览器）
   if (st.session.mode === 'assisted') {
     commandTimer = setInterval(async () => {
-      if (!syncEngine || !sessionActive) return
+      if (!syncEngine || !sessionActive || syncEngine.getMode() !== 'assisted') return
       const res = await syncEngine.pollCommands()
-      applyRemoteFlags(res)
+      handleConnectivityResult(res)
       await handleRemoteCommands(res.commands)
     }, 3000)
   }
@@ -755,7 +800,7 @@ function registerIpcHandlers() {
     if (!loadedEnvelope) throw new Error('请先选择比赛')
     if (syncEngine) {
       const polled = await syncEngine.pollCommands()
-      applyRemoteFlags(polled)
+      handleConnectivityResult(polled)
     }
     const scan = await scanVisibleWindows(loadedEnvelope.policy.forbidden_apps)
     latestScan = scan
@@ -827,18 +872,75 @@ function registerIpcHandlers() {
       contestBrowser.updateBounds(args.topOffset)
     }
     if (typeof args.visible === 'boolean') {
-      contestBrowser.setVisible(args.visible)
+      contestBrowser.setVisible(offlineLocked ? false : args.visible)
     }
     return { ok: true }
   })
 
   ipcMain.handle('browser:action', (_e, args: { action: 'back' | 'forward' | 'reload' | 'home' }) => {
-    if (!contestBrowser) return { ok: false }
+    if (!contestBrowser || offlineLocked) return { ok: false }
     if (args.action === 'back') contestBrowser.goBack()
     else if (args.action === 'forward') contestBrowser.goForward()
     else if (args.action === 'reload') contestBrowser.reload()
     else if (args.action === 'home') contestBrowser.goHome()
     return { ok: true }
+  })
+
+  ipcMain.handle('session:retry-reconnect', async () => {
+    if (!syncEngine || !sessionActive) return { ok: false, snapshot: buildRuntimeSnapshot() }
+    const res = await syncEngine.sendHeartbeat({
+      detectorStatus: latestScan?.detector_status ?? 'OK',
+      detectorDetail: latestScan?.detector_detail ?? '',
+      visibleCount: latestScan?.visible_count ?? 0,
+      visibleWindows: latestScan?.windows ?? [],
+      activeViolations: latestScan?.matches ?? [],
+      currentUrl: contestBrowser?.getState().url || '',
+    })
+    handleConnectivityResult(res)
+    if (res.ok) {
+      await syncEngine.flushPending()
+      await handleRemoteCommands(res.commands)
+    }
+    pushRuntimeState()
+    return { ok: res.ok, error: res.error, snapshot: buildRuntimeSnapshot() }
+  })
+
+  ipcMain.handle('session:unlock-offline-standalone', (_e, args: { emergencyPin?: string }) => {
+    if (!loadedEnvelope || !auditStore || !presenceTracker || !syncEngine) {
+      throw new Error('当前没有活动中的竞赛会话')
+    }
+    const sp = loadedEnvelope.policy.server_policy
+    if (sp.fallback === 'pin') {
+      if (!verifyUnlockPin(args.emergencyPin || '', sp.standalone_unlock_hash)) {
+        throw new Error('现场应急口令不正确，请联系监考老师核对')
+      }
+      auditStore.append('EMERGENCY_PIN_VERIFIED', presenceTracker.nowMonoMs(), {
+        action: 'unlock_offline_standalone',
+      })
+    }
+
+    const lostDurationMs = offlineSince
+      ? Math.max(0, Date.now() - new Date(offlineSince).getTime())
+      : 0
+    offlineLocked = false
+    offlineSince = null
+    auditStore.switchModeToStandalone()
+    syncEngine.switchToStandalone()
+    screenshotScheduler?.stop()
+
+    auditStore.append('FALLBACK_STANDALONE', presenceTracker.nowMonoMs(), {
+      fallback: sp.fallback,
+      from_offline_lock: true,
+    })
+    auditStore.append('OFFLINE_UNLOCKED', presenceTracker.nowMonoMs(), {
+      reason: 'standalone_fallback',
+      offline_ms: lostDurationMs,
+    })
+    if (inBrowserMode) {
+      contestBrowser?.setVisible(true)
+    }
+    pushRuntimeState()
+    return buildRuntimeSnapshot()
   })
 
   ipcMain.handle('session:get-state', () => buildRuntimeSnapshot())

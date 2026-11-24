@@ -117,6 +117,13 @@ def contest_overview(
             counts["online"] += 1
 
         active_violations = json.loads(sess.active_violations_json or "[]")
+        visible_windows = json.loads(sess.visible_windows_json or "[]")
+        seen_procs: list[str] = []
+        for w in visible_windows:
+            if isinstance(w, dict):
+                pname = str(w.get("process_name") or "").strip()
+                if pname and pname not in seen_procs:
+                    seen_procs.append(pname)
         if sess.violation_count > 0 or active_violations or sess.chain_tampered:
             counts["with_violations"] += 1
 
@@ -149,6 +156,9 @@ def contest_overview(
                     "violation_count": sess.violation_count,
                     "warn_count": sess.warn_count,
                     "active_violations": active_violations,
+                    "visible_window_count": len(visible_windows),
+                    "visible_process_names": seen_procs,
+                    "current_url": sess.current_url,
                     "screenshot_count": shot_counts.get(sess.session_id, 0),
                     "chain_seq": sess.chain_seq,
                     "chain_head_hash": sess.chain_head_hash,
@@ -242,6 +252,8 @@ def session_detail(
             "chain_head_hash": sess.chain_head_hash,
             "chain_tampered": sess.chain_tampered,
             "active_violations": json.loads(sess.active_violations_json or "[]"),
+            "visible_windows": json.loads(sess.visible_windows_json or "[]"),
+            "current_url": sess.current_url,
         },
         "presence_intervals": [
             {
@@ -360,9 +372,7 @@ def set_precheck_exemption(
     db: Session = Depends(get_session),
 ) -> dict:
     """监考员单机豁免放行：允许该参赛机在赛前检查存在受限窗口时暂时进入（赛中仍持续记录告警）。"""
-    sess = db.exec(
-        select(ContestSession).where(ContestSession.session_id == session_id)
-    ).first()
+    sess = db.exec(select(ContestSession).where(ContestSession.session_id == session_id)).first()
     if sess is None:
         raise HTTPException(status_code=404, detail="参赛会话不存在")
     sess.precheck_exempted = payload.exempted

@@ -31,6 +31,9 @@ const api = {
     ipcRenderer.invoke('browser:layout', payload),
   browserAction: (action: 'back' | 'forward' | 'reload' | 'home') =>
     ipcRenderer.invoke('browser:action', { action }),
+  retryReconnect: () => ipcRenderer.invoke('session:retry-reconnect'),
+  unlockOfflineStandalone: (emergencyPin?: string) =>
+    ipcRenderer.invoke('session:unlock-offline-standalone', { emergencyPin }),
   verifyEmergencyPin: (pin: string) => ipcRenderer.invoke('session:verify-pin', { pin }),
   exportReport: () => ipcRenderer.invoke('session:export-report'),
   requestSafeExit: (pin?: string) => ipcRenderer.invoke('session:safe-exit', { pin }),

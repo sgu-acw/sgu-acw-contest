@@ -14,7 +14,21 @@ const notice = ref('')
 const capturingSid = ref<string | null>(null)
 const autoRefresh = ref(true)
 const selectedSessionId = ref<string | null>(null)
+const selectedInitialTab = ref<'windows' | 'timeline' | 'screenshots' | 'presence'>('windows')
 let timer: number | undefined
+
+function openDetail(sessionId: string, tab: 'windows' | 'timeline' | 'screenshots' | 'presence' = 'windows') {
+  selectedInitialTab.value = tab
+  selectedSessionId.value = sessionId
+}
+
+function isProcViolating(
+  procName: string,
+  violations: Array<Record<string, unknown>>,
+): boolean {
+  const target = procName.toLowerCase()
+  return violations.some((v) => String(v.process_name || '').toLowerCase() === target)
+}
 
 function flash(msg: string) {
   notice.value = msg
@@ -206,7 +220,7 @@ onBeforeUnmount(() => {
               <th class="px-4 py-2.5 font-medium">队伍 / 队长</th>
               <th class="px-4 py-2.5 font-medium">状态 / 设备</th>
               <th class="px-4 py-2.5 font-medium">在场时长（本机 / 心跳）</th>
-              <th class="px-4 py-2.5 font-medium">窗口检测与提醒</th>
+              <th class="px-4 py-2.5 font-medium">前台可见进程与告警</th>
               <th class="px-4 py-2.5 font-medium">截图 / 记录</th>
               <th class="px-4 py-2.5 text-right font-medium">操作</th>
             </tr>
@@ -274,20 +288,53 @@ onBeforeUnmount(() => {
                       校验异常
                     </span>
                   </div>
-                  <p
-                    v-if="item.session.active_violations?.length"
-                    class="mt-1 max-w-[240px] truncate text-[11px] text-destructive"
-                    :title="item.session.active_violations.map((v) => `${v.process_name || ''}${v.title ? `（${v.title}）` : ''}`).join('；')"
+                  <div
+                    v-if="item.session.visible_process_names?.length"
+                    class="mt-1.5 flex max-w-[280px] flex-wrap items-center gap-1"
                   >
-                    当前可见：{{ item.session.active_violations.map((v) => `${v.process_name || ''}`).filter(Boolean).join('、') }}
-                  </p>
+                    <button
+                      v-for="proc in item.session.visible_process_names.slice(0, 4)"
+                      :key="proc"
+                      type="button"
+                      class="max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] transition-colors"
+                      :class="
+                        isProcViolating(proc, item.session.active_violations)
+                          ? 'border-destructive/40 bg-destructive/10 font-medium text-destructive'
+                          : 'border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground'
+                      "
+                      :title="proc"
+                      @click="openDetail(item.session!.session_id, 'windows')"
+                    >
+                      {{ proc }}
+                    </button>
+                    <button
+                      v-if="item.session.visible_process_names.length > 4"
+                      type="button"
+                      class="rounded border border-border/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                      @click="openDetail(item.session!.session_id, 'windows')"
+                    >
+                      +{{ item.session.visible_process_names.length - 4 }}
+                    </button>
+                  </div>
                 </template>
                 <span v-else class="text-muted-foreground">—</span>
               </td>
               <td class="px-4 py-3 font-mono tabular-nums text-muted-foreground">
                 <template v-if="item.session">
-                  <div class="text-foreground">{{ item.session.screenshot_count }} 张</div>
-                  <div class="text-[10px]">{{ item.session.chain_seq }} 条</div>
+                  <button
+                    type="button"
+                    class="block text-left text-foreground underline-offset-4 hover:underline"
+                    @click="openDetail(item.session!.session_id, 'screenshots')"
+                  >
+                    {{ item.session.screenshot_count }} 张截图
+                  </button>
+                  <button
+                    type="button"
+                    class="block text-left text-[10px] text-muted-foreground hover:text-foreground"
+                    @click="openDetail(item.session!.session_id, 'timeline')"
+                  >
+                    {{ item.session.chain_seq }} 条事件
+                  </button>
                 </template>
                 <span v-else>—</span>
               </td>
@@ -320,7 +367,7 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent"
-                    @click="selectedSessionId = item.session!.session_id"
+                    @click="openDetail(item.session!.session_id, 'windows')"
                   >
                     <Eye class="h-3.5 w-3.5" />
                     详情
@@ -350,6 +397,7 @@ onBeforeUnmount(() => {
     <SessionDetail
       v-if="selectedSessionId"
       :session-id="selectedSessionId"
+      :initial-tab="selectedInitialTab"
       @close="selectedSessionId = null"
     />
   </div>

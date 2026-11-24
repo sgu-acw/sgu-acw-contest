@@ -18,6 +18,7 @@ import {
   Home,
   Laptop,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Moon,
@@ -88,8 +89,12 @@ const offlineForm = ref({
 const precheckLoading = ref(false)
 const precheckResult = ref<PrecheckResult | null>(null)
 
-// 比赛浏览器模式 & 运行摘要遮罩层
+// 比赛浏览器模式 & 运行摘要遮罩层 & 离线锁定解锁态
 const showSummaryView = ref(false)
+const showOfflinePinBox = ref(false)
+const offlineUnlockPin = ref('')
+const reconnecting = ref(false)
+const offlineLockError = ref('')
 const topChromeRef = ref<HTMLElement | null>(null)
 let chromeObserver: ResizeObserver | null = null
 const blockedBannerUrl = ref('')
@@ -133,13 +138,18 @@ const activeWarnings = computed(() =>
  */
 const patrolLevel = computed<'green' | 'yellow' | 'red'>(() => {
   if (!runtime.value) return 'green'
-  if (activeViolations.value.length > 0 || runtime.value.latest_scan?.detector_status === 'ERROR') {
+  if (
+    runtime.value.offline_locked ||
+    activeViolations.value.length > 0 ||
+    runtime.value.latest_scan?.detector_status === 'ERROR'
+  ) {
     return 'red'
   }
   if (
     activeWarnings.value.length > 0 ||
     runtime.value.total_violation_count > 0 ||
     runtime.value.exit_count > 0 ||
+    runtime.value.session?.mode === 'standalone' ||
     runtime.value.latest_scan?.detector_status === 'UNSUPPORTED'
   ) {
     return 'yellow'
@@ -196,6 +206,8 @@ function friendlyEventLabel(type: string): string {
     BLOCKED_NAVIGATION: '拦截非比赛页面跳转',
     DETECTOR_STATUS: '窗口检测状态更新',
     SCREENSHOT_CAPTURED: '监考抽查截图已记录',
+    OFFLINE_LOCKED: '断线自动锁定浏览器',
+    OFFLINE_UNLOCKED: '已解除离线锁定',
     FALLBACK_STANDALONE: '切换线下应急模式',
     EMERGENCY_PIN_VERIFIED: '现场应急口令核验通过',
     CLIENT_EXIT_REQUESTED: '请求退出客户端',
@@ -209,15 +221,25 @@ function syncBrowserBounds() {
   if (!bridge || !inBrowserMode.value) return
   const h = topChromeRef.value ? Math.ceil(topChromeRef.value.getBoundingClientRect().height) : 48
   void bridge.setBrowserLayout({
-    visible: !showSummaryView.value,
+    visible: !showSummaryView.value && !runtime.value?.offline_locked,
     topOffset: h,
   })
 }
 
-watch([inBrowserMode, showSummaryView, activeViolations, activeWarnings, blockedBannerUrl], async () => {
-  await nextTick()
-  syncBrowserBounds()
-})
+watch(
+  [
+    inBrowserMode,
+    showSummaryView,
+    () => runtime.value?.offline_locked,
+    activeViolations,
+    activeWarnings,
+    blockedBannerUrl,
+  ],
+  async () => {
+    await nextTick()
+    syncBrowserBounds()
+  },
+)
 
 // 监听被拦截的非法导航，在顶栏下方做 4 秒非阻塞提示
 watch(
@@ -384,6 +406,42 @@ function toggleSummary(open: boolean) {
   syncBrowserBounds()
 }
 
+async function retryReconnectNow() {
+  if (!bridge || reconnecting.value) return
+  reconnecting.value = true
+  offlineLockError.value = ''
+  try {
+    const res = await bridge.retryReconnect()
+    runtime.value = res.snapshot
+    if (!res.ok) {
+      offlineLockError.value = res.error || '暂时仍无法连上监考服务器，请检查网络后重试'
+    } else {
+      showOfflinePinBox.value = false
+      offlineUnlockPin.value = ''
+    }
+  } catch (err) {
+    offlineLockError.value = err instanceof Error ? err.message : '重连失败'
+  } finally {
+    reconnecting.value = false
+  }
+}
+
+async function unlockToStandalone() {
+  if (!bridge || busy.value) return
+  busy.value = true
+  offlineLockError.value = ''
+  try {
+    runtime.value = await bridge.unlockOfflineStandalone(offlineUnlockPin.value || undefined)
+    showOfflinePinBox.value = false
+    offlineUnlockPin.value = ''
+    flash('已切换至应急单机模式，比赛浏览器已解锁')
+  } catch (err) {
+    offlineLockError.value = err instanceof Error ? err.message : '无法切换至应急单机模式'
+  } finally {
+    busy.value = false
+  }
+}
+
 async function exportReport() {
   if (!bridge) return
   error.value = ''
@@ -531,11 +589,13 @@ onBeforeUnmount(() => {
           <span>·</span>
           <span>
             {{
-              patrolLevel === 'red'
-                ? `受限窗口(${activeViolations.length})`
-                : patrolLevel === 'yellow'
-                  ? `曾告警(${runtime.total_violation_count})`
-                  : '正常'
+              runtime.offline_locked
+                ? '离线已锁定'
+                : patrolLevel === 'red'
+                  ? `受限窗口(${activeViolations.length})`
+                  : patrolLevel === 'yellow'
+                    ? `曾告警(${runtime.total_violation_count})`
+                    : '正常'
             }}
           </span>
           <span class="hidden sm:inline">· 在线 {{ fmtMinutes(runtime.client_mono_ms) }}</span>
@@ -620,8 +680,109 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- 离线自动锁定遮罩：等待恢复连线，或凭应急口令切入单机模式后解锁 -->
+    <main
+      v-if="inBrowserMode && runtime?.offline_locked && !showSummaryView && runtime?.session"
+      class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-10"
+    >
+      <div class="space-y-5 rounded-lg border border-border bg-card p-6 shadow-sm">
+        <div class="flex items-start gap-3">
+          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/10 text-destructive">
+            <Lock class="h-5 w-5" />
+          </div>
+          <div>
+            <h2 class="text-base font-semibold tracking-tight">与监考服务器断开连接</h2>
+            <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+              比赛浏览器已暂时锁定（页面内容已保留，不会丢失）。恢复网络后会自动解锁继续，或在确认全场服务器故障时切换为单机应急模式。
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <span class="flex items-center gap-1.5">
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+            正在每 3 秒自动尝试重连…
+          </span>
+          <span v-if="runtime.offline_since" class="font-mono text-[11px]">
+            断连于 {{ new Date(runtime.offline_since).toLocaleTimeString('zh-CN', { hour12: false }) }}
+          </span>
+        </div>
+
+        <div
+          v-if="offlineLockError"
+          class="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{{ offlineLockError }}</span>
+        </div>
+
+        <div class="flex gap-2">
+          <button
+            type="button"
+            class="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            :disabled="reconnecting"
+            @click="retryReconnectNow"
+          >
+            <RefreshCw class="h-3.5 w-3.5" :class="reconnecting && 'animate-spin'" />
+            {{ reconnecting ? '正在重连…' : '立即重试连接' }}
+          </button>
+          <button
+            type="button"
+            class="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent"
+            @click="exportReport"
+          >
+            <Download class="h-3.5 w-3.5" />
+            导出凭证
+          </button>
+        </div>
+
+        <div class="border-t border-border/70 pt-4">
+          <button
+            v-if="!showOfflinePinBox"
+            type="button"
+            class="w-full text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            @click="showOfflinePinBox = true; offlineLockError = ''"
+          >
+            服务器持续故障？切入应急单机模式继续比赛
+          </button>
+
+          <form v-else class="space-y-3" @submit.prevent="unlockToStandalone">
+            <p class="text-xs leading-relaxed text-muted-foreground">
+              切入单机模式后将立即解锁比赛浏览器，顶栏将持续标明「单机模式」；赛后请在「本场摘要」导出凭证提交核验。
+            </p>
+            <label v-if="policy?.server_policy.fallback === 'pin'" class="block space-y-1 text-xs">
+              <span class="font-medium text-foreground">现场监考应急口令</span>
+              <input
+                v-model="offlineUnlockPin"
+                type="password"
+                required
+                placeholder="输入监考老师广播的应急口令"
+                class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
+              />
+            </label>
+            <div class="flex gap-2">
+              <button
+                type="submit"
+                class="inline-flex h-9 flex-1 items-center justify-center rounded-md border border-amber-500/45 bg-amber-500/15 px-3 text-xs font-medium text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                :disabled="busy"
+              >
+                解锁并进入单机模式
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-9 items-center rounded-md border border-border bg-background px-3 text-xs text-muted-foreground hover:text-foreground"
+                @click="showOfflinePinBox = false; offlineLockError = ''"
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+
     <!-- 运行摘要与导出面板（打开时自动隐藏原生 WebContentsView，避免遮挡） -->
-    <main v-if="inBrowserMode && showSummaryView && runtime?.session" class="mx-auto w-full max-w-2xl flex-1 space-y-5 px-6 py-6">
+    <main v-else-if="inBrowserMode && showSummaryView && runtime?.session" class="mx-auto w-full max-w-2xl flex-1 space-y-5 px-6 py-6">
       <div class="flex items-center justify-between gap-3">
         <div>
           <h2 class="text-lg font-semibold tracking-tight">本场运行摘要与参赛凭证</h2>

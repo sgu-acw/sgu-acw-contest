@@ -49,6 +49,8 @@ export interface SyncStatusSnapshot {
 export interface ClientRuntimeSnapshot {
   active: boolean
   in_browser: boolean
+  offline_locked: boolean
+  offline_since: string | null
   loaded_policy: PolicyBundle | null
   session: ReportSessionMeta | null
   client_mono_ms: number
@@ -101,6 +103,8 @@ export interface ContestClientBridge {
   enterContestBrowser(topOffset?: number): Promise<ClientRuntimeSnapshot>
   setBrowserLayout(payload: { visible?: boolean; topOffset?: number }): Promise<{ ok: boolean }>
   browserAction(action: 'back' | 'forward' | 'reload' | 'home'): Promise<{ ok: boolean }>
+  retryReconnect(): Promise<{ ok: boolean; error?: string; snapshot: ClientRuntimeSnapshot }>
+  unlockOfflineStandalone(emergencyPin?: string): Promise<ClientRuntimeSnapshot>
   verifyEmergencyPin(pin: string): Promise<{ valid: boolean }>
   exportReport(): Promise<{ canceled: boolean; path?: string; valid?: boolean }>
   requestSafeExit(pin?: string): Promise<{ ok: boolean }>

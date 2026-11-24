@@ -282,6 +282,18 @@ def client_heartbeat(
     session.detector_status = payload.detector_status
     session.detector_detail = payload.detector_detail
     session.active_violations_json = json.dumps(payload.active_violations, ensure_ascii=False)
+    clean_windows = [
+        {
+            "pid": int(w.get("pid") or 0),
+            "process_name": str(w.get("process_name") or "")[:120],
+            "title": str(w.get("title") or "")[:200],
+        }
+        for w in payload.visible_windows[:80]
+        if isinstance(w, dict)
+    ]
+    session.visible_windows_json = json.dumps(clean_windows, ensure_ascii=False)
+    if payload.current_url is not None:
+        session.current_url = payload.current_url[:512]
     if payload.chain_seq >= session.chain_seq:
         session.chain_seq = payload.chain_seq
         session.chain_head_hash = payload.chain_head_hash

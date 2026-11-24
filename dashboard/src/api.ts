@@ -109,6 +109,9 @@ export interface MonitorOverviewItem {
     violation_count: number
     warn_count: number
     active_violations: Array<Record<string, unknown>>
+    visible_window_count?: number
+    visible_process_names?: string[]
+    current_url?: string
     screenshot_count: number
     chain_seq: number
     chain_head_hash: string
@@ -135,8 +138,44 @@ export interface MonitorOverview {
   items: MonitorOverviewItem[]
 }
 
+export interface VisibleWindowRecord {
+  pid: number
+  process_name: string
+  title: string
+}
+
 export interface SessionDetailData {
-  session: Record<string, unknown>
+  session: {
+    session_id: string
+    team_code: string
+    team_name: string
+    student_id: string
+    display_name: string
+    machine_id: string
+    machine_released: boolean
+    precheck_exempted?: boolean
+    platform: string
+    hostname: string
+    mode: string
+    status: string
+    consent_version: string
+    consent_accepted_at: string | null
+    detector_status: string
+    detector_detail: string
+    started_at: string | null
+    last_heartbeat_at: string | null
+    ended_at: string | null
+    client_mono_ms: number
+    server_presence_ms: number
+    violation_count: number
+    warn_count: number
+    chain_seq: number
+    chain_head_hash: string
+    chain_tampered: boolean
+    active_violations: Array<Record<string, unknown>>
+    visible_windows?: VisibleWindowRecord[]
+    current_url?: string
+  }
   presence_intervals: Array<{
     interval_id: string
     started_at: string

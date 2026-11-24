@@ -132,7 +132,9 @@ class HeartbeatRequest(BaseModel):
     detector_status: Literal["OK", "UNSUPPORTED", "ERROR"] = "OK"
     detector_detail: str = ""
     visible_count: int = Field(default=0, ge=0)
+    visible_windows: list[dict[str, Any]] = Field(default_factory=list)
     active_violations: list[dict[str, Any]] = Field(default_factory=list)
+    current_url: str = Field(default="", max_length=512)
     chain_head_hash: str = Field(min_length=64, max_length=64)
     chain_seq: int = Field(ge=0)
 

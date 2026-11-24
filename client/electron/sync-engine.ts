@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type {
   DetectorStatus,
   ServerPolicyMode,
+  VisibleWindowInfo,
   WindowRuleMatch,
 } from '@sgu-acw/contest-protocol'
 import type { LocalAuditStore } from './audit-store.js'
@@ -22,9 +23,11 @@ export interface RemoteClientCommand {
 }
 
 export interface RemotePollResult {
+  ok: boolean
   commands: RemoteClientCommand[]
   precheckExempted?: boolean
   contestAllowPrecheckBypass?: boolean
+  error?: string
 }
 
 export interface SyncStatusSnapshot {
@@ -32,19 +35,21 @@ export interface SyncStatusSnapshot {
   server_connected: boolean
   last_sync_at: string | null
   last_error: string
+  consecutive_failures: number
   pending_events: number
   pending_screenshots: number
   server_presence_ms: number
 }
 
 export class ContestSyncEngine {
-  private serverConnected = false
+  private serverConnected = true
   private lastSyncAt: string | null = null
   private lastError = ''
+  private consecutiveFailures = 0
   private serverPresenceMs = 0
 
   constructor(
-    private readonly mode: ServerPolicyMode,
+    private mode: ServerPolicyMode,
     private readonly apiBaseUrl: string,
     private readonly sessionId: string,
     private readonly sessionToken: string,
@@ -53,6 +58,17 @@ export class ContestSyncEngine {
     private readonly presence: MonotonicPresenceTracker,
   ) {}
 
+  switchToStandalone() {
+    this.mode = 'standalone'
+    this.serverConnected = false
+    this.consecutiveFailures = 0
+    this.lastError = ''
+  }
+
+  getMode(): ServerPolicyMode {
+    return this.mode
+  }
+
   getSnapshot(): SyncStatusSnapshot {
     const unsyncedShots = this.auditStore.getState().screenshots.filter((s) => !s.uploaded).length
     return {
@@ -60,6 +76,7 @@ export class ContestSyncEngine {
       server_connected: this.mode === 'assisted' ? this.serverConnected : false,
       last_sync_at: this.lastSyncAt,
       last_error: this.lastError,
+      consecutive_failures: this.consecutiveFailures,
       pending_events: this.auditStore.getUnsyncedEntries().length,
       pending_screenshots: unsyncedShots,
       server_presence_ms: this.serverPresenceMs,
@@ -77,29 +94,43 @@ export class ContestSyncEngine {
     detectorStatus: DetectorStatus
     detectorDetail: string
     visibleCount: number
+    visibleWindows: VisibleWindowInfo[]
     activeViolations: WindowRuleMatch[]
+    currentUrl: string
   }): Promise<RemotePollResult> {
-    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return { commands: [] }
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) {
+      return { ok: true, commands: [] }
+    }
 
     const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/heartbeat`
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
     try {
       const resp = await fetch(url, {
         method: 'POST',
         headers: this.authHeaders(),
+        signal: controller.signal,
         body: JSON.stringify({
           client_mono_ms: this.presence.getTotalMonoMs(),
           detector_status: params.detectorStatus,
           detector_detail: params.detectorDetail,
           visible_count: params.visibleCount,
+          visible_windows: params.visibleWindows.slice(0, 60).map((w) => ({
+            pid: w.pid,
+            process_name: w.process_name,
+            title: w.title,
+          })),
           active_violations: params.activeViolations,
+          current_url: params.currentUrl,
           chain_head_hash: this.auditStore.getHeadHash(),
           chain_seq: this.auditStore.getHeadSeq(),
         }),
       })
       if (!resp.ok) {
         this.serverConnected = false
-        this.lastError = `心跳返回 ${resp.status}`
-        return { commands: [] }
+        this.consecutiveFailures += 1
+        this.lastError = `服务器响应异常 (${resp.status})`
+        return { ok: false, commands: [], error: this.lastError }
       }
       const data = (await resp.json()) as {
         server_presence_ms?: number
@@ -108,42 +139,65 @@ export class ContestSyncEngine {
         contest_allow_precheck_bypass?: boolean
       }
       this.serverConnected = true
+      this.consecutiveFailures = 0
       this.lastError = ''
       this.lastSyncAt = new Date().toISOString()
       if (typeof data.server_presence_ms === 'number') {
         this.serverPresenceMs = data.server_presence_ms
       }
       return {
+        ok: true,
         commands: Array.isArray(data.pending_commands) ? data.pending_commands : [],
         precheckExempted: data.precheck_exempted,
         contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
       }
     } catch (err) {
       this.serverConnected = false
-      this.lastError = err instanceof Error ? err.message : '服务端不可达（已切换本地缓存）'
-      return { commands: [] }
+      this.consecutiveFailures += 1
+      this.lastError = err instanceof Error ? err.message : '无法连接监考服务器'
+      return { ok: false, commands: [], error: this.lastError }
+    } finally {
+      clearTimeout(timer)
     }
   }
 
   async pollCommands(): Promise<RemotePollResult> {
-    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return { commands: [] }
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) {
+      return { ok: true, commands: [] }
+    }
     const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/commands`
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 4500)
     try {
-      const resp = await fetch(url, { headers: this.authHeaders() })
-      if (!resp.ok) return { commands: [] }
+      const resp = await fetch(url, { headers: this.authHeaders(), signal: controller.signal })
+      if (!resp.ok) {
+        this.serverConnected = false
+        this.consecutiveFailures += 1
+        this.lastError = `服务器响应异常 (${resp.status})`
+        return { ok: false, commands: [], error: this.lastError }
+      }
       const data = (await resp.json()) as {
         commands?: RemoteClientCommand[]
         precheck_exempted?: boolean
         contest_allow_precheck_bypass?: boolean
       }
       this.serverConnected = true
+      this.consecutiveFailures = 0
+      this.lastError = ''
+      this.lastSyncAt = new Date().toISOString()
       return {
+        ok: true,
         commands: Array.isArray(data.commands) ? data.commands : [],
         precheckExempted: data.precheck_exempted,
         contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
       }
-    } catch {
-      return { commands: [] }
+    } catch (err) {
+      this.serverConnected = false
+      this.consecutiveFailures += 1
+      this.lastError = err instanceof Error ? err.message : '无法连接监考服务器'
+      return { ok: false, commands: [], error: this.lastError }
+    } finally {
+      clearTimeout(timer)
     }
   }
 

@@ -288,6 +288,8 @@ class ContestSession(SQLModel, table=True):
     chain_seq: int = Field(default=0)
     chain_tampered: bool = Field(default=False)
     active_violations_json: str = Field(default="[]")
+    visible_windows_json: str = Field(default="[]")
+    current_url: str = Field(default="", max_length=512)
 
 
 class PresenceIntervalRecord(SQLModel, table=True):

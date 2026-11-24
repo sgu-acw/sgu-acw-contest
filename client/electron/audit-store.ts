@@ -92,6 +92,11 @@ export class LocalAuditStore {
     this.persist()
   }
 
+  switchModeToStandalone() {
+    this.state.session.mode = 'standalone'
+    this.persist()
+  }
+
   addScreenshot(item: ScreenshotManifestItem) {
     this.state.screenshots.push(item)
     this.persist()
