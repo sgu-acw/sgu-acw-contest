@@ -153,6 +153,7 @@ def bind_client_session(
             "session_id": existing.session_id,
             "session_token": raw_token,
             "resumed": True,
+            "precheck_exempted": bool(existing.precheck_exempted),
             "team": {
                 "team_code": team.team_code,
                 "team_name": team.team_name,
@@ -192,6 +193,7 @@ def bind_client_session(
         "session_id": session.session_id,
         "session_token": raw_token,
         "resumed": False,
+        "precheck_exempted": False,
         "team": {
             "team_code": team.team_code,
             "team_name": team.team_name,
@@ -244,11 +246,16 @@ def poll_client_commands(
     session: ContestSession = Depends(require_client_session),
     db: Session = Depends(get_session),
 ) -> dict:
-    """客户端快速轮询监考后台下发的指令（如手动立即截图）。"""
+    """客户端快速轮询监考后台下发的指令与最新豁免状态。"""
+    contest = db.get(Contest, session.contest_id)
     commands = _take_pending_commands(db, session.session_id)
     if commands:
         db.commit()
-    return {"commands": commands}
+    return {
+        "commands": commands,
+        "precheck_exempted": bool(session.precheck_exempted),
+        "contest_allow_precheck_bypass": bool(contest.allow_precheck_bypass) if contest else False,
+    }
 
 
 @router.post("/sessions/{session_id}/heartbeat")
@@ -301,6 +308,8 @@ def client_heartbeat(
         "server_presence_ms": session.server_presence_ms,
         "delta_added_ms": delta_ms,
         "pending_commands": pending_commands,
+        "precheck_exempted": bool(session.precheck_exempted),
+        "contest_allow_precheck_bypass": bool(contest.allow_precheck_bypass) if contest else False,
     }
 
 

@@ -112,6 +112,12 @@ const currentStep = computed(() => {
   return 3
 })
 
+const precheckCanBypass = computed(() =>
+  Boolean(precheckResult.value?.can_bypass || runtime.value?.can_bypass_precheck),
+)
+const precheckBypassSource = computed(
+  () => runtime.value?.precheck_bypass_source || precheckResult.value?.bypass_source || null,
+)
 const activeViolations = computed(() =>
   (runtime.value?.latest_scan?.matches ?? []).filter((m) => m.severity === 'violation'),
 )
@@ -1179,17 +1185,36 @@ onBeforeUnmount(() => {
               未检测到未允许的可见窗口，可以进入牛客比赛浏览器。
             </div>
 
-            <div class="flex gap-2">
+            <div
+              v-if="precheckResult.has_blocking_violations && precheckCanBypass"
+              class="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-300"
+            >
+              已获得{{ precheckBypassSource === 'proctor_session' ? '监考员单机豁免' : '赛事策略豁免' }}，可暂时进入牛客比赛浏览器；进入后后台仍会持续记录可见受限窗口状态。
+            </div>
+
+            <div class="space-y-2">
               <button
                 type="button"
-                class="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-                :disabled="busy || precheckResult.has_blocking_violations"
+                class="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
+                :disabled="busy || (precheckResult.has_blocking_violations && !precheckCanBypass)"
                 @click="openContestBrowser"
               >
                 <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
                 <ShieldCheck v-else class="h-4 w-4" />
-                {{ precheckResult.has_blocking_violations ? '请先关闭上方必关窗口' : '进入牛客比赛浏览器' }}
+                {{
+                  precheckResult.has_blocking_violations && !precheckCanBypass
+                    ? '请先关闭上方必关窗口'
+                    : precheckResult.has_blocking_violations && precheckCanBypass
+                      ? '使用豁免进入牛客比赛浏览器'
+                      : '进入牛客比赛浏览器'
+                }}
               </button>
+              <p
+                v-if="precheckResult.has_blocking_violations && !precheckCanBypass"
+                class="text-center text-xs text-muted-foreground"
+              >
+                如因测试或特殊情况需临时放行，可由监考员在后台开启「赛前豁免」后自动解锁。
+              </p>
             </div>
           </template>
         </section>

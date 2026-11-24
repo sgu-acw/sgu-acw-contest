@@ -61,6 +61,8 @@ export interface PolicyBundle {
   window_scan_interval_sec: number
   consent_version: string
   consent_text: string
+  /** 是否允许在赛前检查存在违规窗口时豁免进入比赛浏览器（仍持续后台记录）。 */
+  allow_precheck_bypass?: boolean
   browser?: BrowserPolicy
   screenshot: ScreenshotPolicy
   server_policy: ServerPolicyConfig

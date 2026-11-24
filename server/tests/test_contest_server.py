@@ -405,6 +405,26 @@ def test_dual_presence_sync_screenshots_and_monitor_overview(client, proctor_hea
         for s in detail2["screenshots"]
     )
 
+    # 单机赛前豁免 + 赛事级赛前豁免开关
+    ex = client.post(
+        f"/api/monitor/sessions/{sid}/precheck-exemption",
+        headers=proctor_headers,
+        json={"exempted": True},
+    )
+    assert ex.status_code == 200 and ex.json()["precheck_exempted"] is True
+    polled_after = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert polled_after["precheck_exempted"] is True
+    assert polled_after["contest_allow_precheck_bypass"] is False
+
+    patched = client.patch(
+        "/api/contests/2026-spring",
+        headers=proctor_headers,
+        json={"allow_precheck_bypass": True},
+    )
+    assert patched.status_code == 200 and patched.json()["allow_precheck_bypass"] is True
+    polled_after2 = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert polled_after2["contest_allow_precheck_bypass"] is True
+
 
 def test_offline_report_upload_and_tamper_detection(client, proctor_headers):
     _create_sample_contest(client, proctor_headers, slug="2026-standalone", mode="standalone")

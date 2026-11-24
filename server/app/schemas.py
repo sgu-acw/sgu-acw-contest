@@ -54,6 +54,7 @@ class ContestCreate(BaseModel):
     window_scan_interval_sec: int = Field(default=5, ge=2, le=120)
     consent_version: str = Field(default="2026.1", max_length=32)
     consent_text: str | None = None
+    allow_precheck_bypass: bool = False
     screenshot: ScreenshotPolicyIn = Field(default_factory=ScreenshotPolicyIn)
     forbidden_apps: list[ForbiddenAppRuleIn] | None = None
     allowed_apps: list[str] | None = None
@@ -71,6 +72,7 @@ class ContestUpdate(BaseModel):
     browser: BrowserPolicyIn | None = None
     heartbeat_interval_sec: int | None = Field(default=None, ge=5, le=300)
     window_scan_interval_sec: int | None = Field(default=None, ge=2, le=120)
+    allow_precheck_bypass: bool | None = None
     screenshot: ScreenshotPolicyIn | None = None
     forbidden_apps: list[ForbiddenAppRuleIn] | None = None
     allowed_apps: list[str] | None = None
@@ -163,6 +165,10 @@ class ScreenshotUploadJsonRequest(BaseModel):
     trigger: Literal["scheduled", "manual"] = "scheduled"
     command_id: str | None = Field(default=None, max_length=64)
     image_b64: str = Field(min_length=1)
+
+
+class PrecheckExemptionRequest(BaseModel):
+    exempted: bool = True
 
 
 class ReportUploadRequest(BaseModel):

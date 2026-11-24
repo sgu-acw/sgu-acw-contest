@@ -35,7 +35,7 @@ import { RestrictedContestBrowser, type ContestBrowserState } from './contest-br
 import { runWorkshopOAuthLoopback } from './oauth-loopback.js'
 import { MonotonicPresenceTracker } from './presence.js'
 import { SilentScreenshotScheduler } from './screenshot.js'
-import { ContestSyncEngine, type RemoteClientCommand } from './sync-engine.js'
+import { ContestSyncEngine, type RemoteClientCommand, type RemotePollResult } from './sync-engine.js'
 import { scanVisibleWindows } from './window-detector.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -59,6 +59,38 @@ let latestScan: WindowScanResult | null = null
 let activeViolationKeys = new Set<string>()
 let sessionActive = false
 let inBrowserMode = false
+let sessionPrecheckExempted = false
+let liveContestAllowBypass = false
+
+function canBypassPrecheck(): boolean {
+  return Boolean(
+    loadedEnvelope?.policy.allow_precheck_bypass ||
+      liveContestAllowBypass ||
+      sessionPrecheckExempted,
+  )
+}
+
+function bypassSource(): 'contest_policy' | 'proctor_session' | null {
+  if (sessionPrecheckExempted) return 'proctor_session'
+  if (loadedEnvelope?.policy.allow_precheck_bypass || liveContestAllowBypass) return 'contest_policy'
+  return null
+}
+
+function applyRemoteFlags(res: RemotePollResult) {
+  let changed = false
+  if (typeof res.precheckExempted === 'boolean' && res.precheckExempted !== sessionPrecheckExempted) {
+    sessionPrecheckExempted = res.precheckExempted
+    changed = true
+  }
+  if (
+    typeof res.contestAllowPrecheckBypass === 'boolean' &&
+    res.contestAllowPrecheckBypass !== liveContestAllowBypass
+  ) {
+    liveContestAllowBypass = res.contestAllowPrecheckBypass
+    changed = true
+  }
+  if (changed) pushRuntimeState()
+}
 
 function storageRoot(): string {
   const dir = join(app.getPath('userData'), 'sgu-acw-contest')
@@ -116,6 +148,8 @@ function buildRuntimeSnapshot() {
       sync: null,
       browser: contestBrowser?.getState() ?? emptyBrowser,
       screen_permission: getScreenPermissionStatus(),
+      can_bypass_precheck: canBypassPrecheck(),
+      precheck_bypass_source: bypassSource(),
       exit_count: 0,
       total_violation_count: 0,
       chain_seq: 0,
@@ -139,6 +173,8 @@ function buildRuntimeSnapshot() {
     sync: syncEngine?.getSnapshot() ?? null,
     browser: contestBrowser?.getState() ?? emptyBrowser,
     screen_permission: getScreenPermissionStatus(),
+    can_bypass_precheck: canBypassPrecheck(),
+    precheck_bypass_source: bypassSource(),
     exit_count: exitCount,
     total_violation_count: totalViolations,
     chain_seq: auditStore.getHeadSeq(),
@@ -265,14 +301,15 @@ async function runOneWindowScan() {
 
   // 状态发生变化时立即同步给监考端，不必等到下一次心跳周期
   if (stateChanged && syncEngine) {
-    const cmds = await syncEngine.sendHeartbeat({
+    const res = await syncEngine.sendHeartbeat({
       detectorStatus: result.detector_status,
       detectorDetail: result.detector_detail,
       visibleCount: result.visible_count,
       activeViolations: result.matches,
     })
+    applyRemoteFlags(res)
     await syncEngine.flushPending()
-    await handleRemoteCommands(cmds)
+    await handleRemoteCommands(res.commands)
   }
 }
 
@@ -334,23 +371,25 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
   heartbeatTimer = setInterval(async () => {
     if (!presenceTracker || !auditStore || !syncEngine) return
     auditStore.updatePresence(presenceTracker.getIntervals())
-    const cmds = await syncEngine.sendHeartbeat({
+    const res = await syncEngine.sendHeartbeat({
       detectorStatus: latestScan?.detector_status ?? 'OK',
       detectorDetail: latestScan?.detector_detail ?? '',
       visibleCount: latestScan?.visible_count ?? 0,
       activeViolations: latestScan?.matches ?? [],
     })
+    applyRemoteFlags(res)
     await syncEngine.flushPending()
-    await handleRemoteCommands(cmds)
+    await handleRemoteCommands(res.commands)
     pushRuntimeState()
   }, hbMs)
 
-  // 在线模式下每 3 秒轻量化检查一次监考远程指令（如手动立即截图）
+  // 在线模式下每 3 秒轻量化检查一次监考远程指令（如手动立即截图）与最新豁免状态
   if (st.session.mode === 'assisted') {
     commandTimer = setInterval(async () => {
       if (!syncEngine || !sessionActive) return
-      const cmds = await syncEngine.pollCommands()
-      await handleRemoteCommands(cmds)
+      const res = await syncEngine.pollCommands()
+      applyRemoteFlags(res)
+      await handleRemoteCommands(res.commands)
     }, 3000)
   }
 
@@ -524,6 +563,11 @@ function registerIpcHandlers() {
 
       const sessionId = String(bindData.session_id)
       const sessionToken = String(bindData.session_token)
+      sessionPrecheckExempted = Boolean(bindData.precheck_exempted)
+      liveContestAllowBypass = Boolean(
+        (bindData.signed_policy as SignedPolicyEnvelope | undefined)?.policy?.allow_precheck_bypass ??
+          policy.allow_precheck_bypass,
+      )
       const team = bindData.team as {
         team_code: string
         team_name: string
@@ -709,6 +753,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('precheck:run', async () => {
     if (!loadedEnvelope) throw new Error('请先选择比赛')
+    if (syncEngine) {
+      const polled = await syncEngine.pollCommands()
+      applyRemoteFlags(polled)
+    }
     const scan = await scanVisibleWindows(loadedEnvelope.policy.forbidden_apps)
     latestScan = scan
     const blocking = scan.matches.filter((m) => m.severity === 'violation')
@@ -717,6 +765,8 @@ function registerIpcHandlers() {
       screen_permission: getScreenPermissionStatus(),
       scan,
       has_blocking_violations: blocking.length > 0,
+      can_bypass: canBypassPrecheck(),
+      bypass_source: bypassSource(),
     }
   })
 
@@ -731,11 +781,17 @@ function registerIpcHandlers() {
 
   ipcMain.handle('browser:enter', (_e, args: { topOffset?: number }) => {
     if (!mainWindow || !loadedEnvelope) throw new Error('比赛尚未就绪')
+    const activeViolationsNow = (latestScan?.matches ?? []).filter((m) => m.severity === 'violation')
+    if (activeViolationsNow.length > 0 && !canBypassPrecheck()) {
+      throw new Error('当前仍存在未关闭的必关窗口，且尚未获得监考豁免')
+    }
     if (auditStore && presenceTracker) {
       auditStore.append('PRECHECK_COMPLETED', presenceTracker.nowMonoMs(), {
         detector_status: latestScan?.detector_status ?? 'OK',
         visible_count: latestScan?.visible_count ?? 0,
         active_warnings: latestScan?.matches.length ?? 0,
+        bypassed: activeViolationsNow.length > 0,
+        bypass_source: activeViolationsNow.length > 0 ? bypassSource() : null,
       })
     }
     // 进入受限牛客浏览器时自动把窗口扩成舒适的做题尺寸

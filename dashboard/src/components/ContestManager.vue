@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { AlertCircle, Check, Download, Plus, RefreshCw, Upload, Users } from 'lucide-vue-next'
+import { AlertCircle, Check, Download, Plus, RefreshCw, ShieldCheck, Upload, Users } from 'lucide-vue-next'
 import { ApiError, dashboardApi, type ContestRecord, type TeamRecord } from '../api'
 
 const props = defineProps<{
@@ -28,6 +28,7 @@ const createForm = ref({
   api_base_url: window.location.origin,
   heartbeat_interval_sec: 15,
   standalone_unlock_pin: '654321',
+  allow_precheck_bypass: false,
   hours: 5,
 })
 
@@ -73,6 +74,7 @@ async function createContest() {
       fallback: createForm.value.fallback,
       api_base_url: createForm.value.api_base_url.trim(),
       heartbeat_interval_sec: createForm.value.heartbeat_interval_sec,
+      allow_precheck_bypass: createForm.value.allow_precheck_bypass,
       standalone_unlock_pin: createForm.value.standalone_unlock_pin.trim() || null,
     })
     showCreate.value = false
@@ -81,6 +83,18 @@ async function createContest() {
     flash(`已创建赛事「${created.title}」`)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '创建失败'
+  }
+}
+
+async function togglePrecheckBypass(contest: ContestRecord) {
+  error.value = ''
+  const next = !contest.allow_precheck_bypass
+  try {
+    await dashboardApi.updateContest(contest.slug, { allow_precheck_bypass: next })
+    emit('refresh')
+    flash(next ? '已开启全场赛前豁免（带违规窗口也可暂时进入，仍持续记录告警）' : '已恢复严格赛前检查（存在必关窗口将阻止进入）')
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '更新失败'
   }
 }
 
@@ -246,6 +260,10 @@ async function importTeams() {
             class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
           />
         </label>
+        <label class="flex items-center gap-2 text-xs sm:col-span-2 cursor-pointer">
+          <input v-model="createForm.allow_precheck_bypass" type="checkbox" class="rounded border-input accent-primary" />
+          <span>允许赛前豁免进入（即使开着违规窗口也可暂时进入牛客浏览器，赛中仍照常告警留痕）</span>
+        </label>
         <div class="flex gap-2 pt-1 sm:col-span-2">
           <button
             type="submit"
@@ -289,7 +307,21 @@ async function importTeams() {
             </p>
           </button>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors"
+              :class="
+                c.allow_precheck_bypass
+                  ? 'border-amber-500/45 bg-amber-500/10 font-medium text-amber-800 dark:text-amber-300'
+                  : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+              "
+              title="开启后，选手即使开着违规窗口也可以暂时进入比赛浏览器（后台仍持续记录告警）"
+              @click="togglePrecheckBypass(c)"
+            >
+              <ShieldCheck class="h-3.5 w-3.5" />
+              {{ c.allow_precheck_bypass ? '赛前豁免：已开启' : '赛前豁免：已关闭' }}
+            </button>
             <button
               type="button"
               class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"

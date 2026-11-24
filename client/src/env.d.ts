@@ -32,6 +32,8 @@ export interface PrecheckResult {
   screen_permission: string
   scan: WindowScanResult
   has_blocking_violations: boolean
+  can_bypass: boolean
+  bypass_source: 'contest_policy' | 'proctor_session' | null
 }
 
 export interface SyncStatusSnapshot {
@@ -54,6 +56,8 @@ export interface ClientRuntimeSnapshot {
   sync: SyncStatusSnapshot | null
   browser: ContestBrowserState
   screen_permission: string
+  can_bypass_precheck: boolean
+  precheck_bypass_source: 'contest_policy' | 'proctor_session' | null
   exit_count: number
   total_violation_count: number
   chain_seq: number

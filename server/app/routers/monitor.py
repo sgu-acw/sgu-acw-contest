@@ -27,7 +27,7 @@ from ..models import (
     Team,
     utcnow,
 )
-from ..schemas import ReportUploadRequest
+from ..schemas import PrecheckExemptionRequest, ReportUploadRequest
 from .client import evaluate_and_optionally_store_report
 
 router = APIRouter(prefix="/api/monitor", tags=["monitor"])
@@ -133,6 +133,7 @@ def contest_overview(
                     "display_name": sess.display_name,
                     "machine_id": sess.machine_id,
                     "machine_released": sess.machine_released,
+                    "precheck_exempted": bool(sess.precheck_exempted),
                     "platform": sess.platform,
                     "hostname": sess.hostname,
                     "mode": sess.mode,
@@ -221,6 +222,7 @@ def session_detail(
             "display_name": sess.display_name,
             "machine_id": sess.machine_id,
             "machine_released": sess.machine_released,
+            "precheck_exempted": bool(sess.precheck_exempted),
             "platform": sess.platform,
             "hostname": sess.hostname,
             "mode": sess.mode,
@@ -348,6 +350,29 @@ def release_machine(
     db.add(sess)
     db.commit()
     return {"ok": True, "session_id": sess.session_id, "machine_released": True}
+
+
+@router.post("/sessions/{session_id}/precheck-exemption")
+def set_precheck_exemption(
+    session_id: str,
+    payload: PrecheckExemptionRequest,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """监考员单机豁免放行：允许该参赛机在赛前检查存在受限窗口时暂时进入（赛中仍持续记录告警）。"""
+    sess = db.exec(
+        select(ContestSession).where(ContestSession.session_id == session_id)
+    ).first()
+    if sess is None:
+        raise HTTPException(status_code=404, detail="参赛会话不存在")
+    sess.precheck_exempted = payload.exempted
+    db.add(sess)
+    db.commit()
+    return {
+        "ok": True,
+        "session_id": sess.session_id,
+        "precheck_exempted": bool(sess.precheck_exempted),
+    }
 
 
 @router.post("/reports/verify")

@@ -21,6 +21,12 @@ export interface RemoteClientCommand {
   created_at: string
 }
 
+export interface RemotePollResult {
+  commands: RemoteClientCommand[]
+  precheckExempted?: boolean
+  contestAllowPrecheckBypass?: boolean
+}
+
 export interface SyncStatusSnapshot {
   mode: ServerPolicyMode
   server_connected: boolean
@@ -72,8 +78,8 @@ export class ContestSyncEngine {
     detectorDetail: string
     visibleCount: number
     activeViolations: WindowRuleMatch[]
-  }): Promise<RemoteClientCommand[]> {
-    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return []
+  }): Promise<RemotePollResult> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return { commands: [] }
 
     const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/heartbeat`
     try {
@@ -93,11 +99,13 @@ export class ContestSyncEngine {
       if (!resp.ok) {
         this.serverConnected = false
         this.lastError = `心跳返回 ${resp.status}`
-        return []
+        return { commands: [] }
       }
       const data = (await resp.json()) as {
         server_presence_ms?: number
         pending_commands?: RemoteClientCommand[]
+        precheck_exempted?: boolean
+        contest_allow_precheck_bypass?: boolean
       }
       this.serverConnected = true
       this.lastError = ''
@@ -105,25 +113,37 @@ export class ContestSyncEngine {
       if (typeof data.server_presence_ms === 'number') {
         this.serverPresenceMs = data.server_presence_ms
       }
-      return Array.isArray(data.pending_commands) ? data.pending_commands : []
+      return {
+        commands: Array.isArray(data.pending_commands) ? data.pending_commands : [],
+        precheckExempted: data.precheck_exempted,
+        contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
+      }
     } catch (err) {
       this.serverConnected = false
       this.lastError = err instanceof Error ? err.message : '服务端不可达（已切换本地缓存）'
-      return []
+      return { commands: [] }
     }
   }
 
-  async pollCommands(): Promise<RemoteClientCommand[]> {
-    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return []
+  async pollCommands(): Promise<RemotePollResult> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return { commands: [] }
     const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/commands`
     try {
       const resp = await fetch(url, { headers: this.authHeaders() })
-      if (!resp.ok) return []
-      const data = (await resp.json()) as { commands?: RemoteClientCommand[] }
+      if (!resp.ok) return { commands: [] }
+      const data = (await resp.json()) as {
+        commands?: RemoteClientCommand[]
+        precheck_exempted?: boolean
+        contest_allow_precheck_bypass?: boolean
+      }
       this.serverConnected = true
-      return Array.isArray(data.commands) ? data.commands : []
+      return {
+        commands: Array.isArray(data.commands) ? data.commands : [],
+        precheckExempted: data.precheck_exempted,
+        contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
+      }
     } catch {
-      return []
+      return { commands: [] }
     }
   }
 

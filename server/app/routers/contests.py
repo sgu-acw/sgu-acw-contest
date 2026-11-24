@@ -50,6 +50,7 @@ def build_signed_policy(contest: Contest) -> dict[str, Any]:
         "window_scan_interval_sec": contest.window_scan_interval_sec,
         "consent_version": contest.consent_version,
         "consent_text": contest.consent_text,
+        "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
         "browser": _resolved_browser_policy(contest),
         "screenshot": json.loads(contest.screenshot_config_json),
         "server_policy": {
@@ -90,6 +91,7 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
         "heartbeat_interval_sec": contest.heartbeat_interval_sec,
         "window_scan_interval_sec": contest.window_scan_interval_sec,
         "consent_version": contest.consent_version,
+        "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
         "has_unlock_pin": bool(contest.standalone_unlock_hash),
         "public_key_pem": contest.ed25519_public_pem,
         "screenshot": json.loads(contest.screenshot_config_json),
@@ -190,6 +192,7 @@ def create_contest(
         window_scan_interval_sec=payload.window_scan_interval_sec,
         consent_version=payload.consent_version,
         consent_text=(payload.consent_text or DEFAULT_CONSENT_TEXT).strip(),
+        allow_precheck_bypass=payload.allow_precheck_bypass,
         screenshot_config_json=json.dumps(payload.screenshot.model_dump(), ensure_ascii=False),
         browser_config_json=json.dumps(browser_policy, ensure_ascii=False),
         forbidden_apps_json=json.dumps(forbidden, ensure_ascii=False),
@@ -247,6 +250,8 @@ def update_contest(
         contest.heartbeat_interval_sec = payload.heartbeat_interval_sec
     if payload.window_scan_interval_sec is not None:
         contest.window_scan_interval_sec = payload.window_scan_interval_sec
+    if payload.allow_precheck_bypass is not None:
+        contest.allow_precheck_bypass = payload.allow_precheck_bypass
     if payload.screenshot is not None:
         contest.screenshot_config_json = json.dumps(
             payload.screenshot.model_dump(), ensure_ascii=False

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertCircle, AlertTriangle, Camera, Check, Eye, Plus, RefreshCw, Unlock } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, Camera, Check, Eye, Plus, RefreshCw, ShieldCheck, Unlock } from 'lucide-vue-next'
 import { ApiError, dashboardApi, formatDurationMs, type MonitorOverview } from '../api'
 import SessionDetail from './SessionDetail.vue'
 
@@ -50,6 +50,17 @@ async function load() {
     error.value = err instanceof ApiError ? err.message : '加载监考总览失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function toggleExemption(sessionId: string, teamCode: string, current: boolean) {
+  error.value = ''
+  try {
+    await dashboardApi.setPrecheckExemption(sessionId, !current)
+    flash(!current ? `已对 ${teamCode} 开启单机赛前豁免（客户端 3 秒内自动解锁）` : `已取消 ${teamCode} 的单机赛前豁免`)
+    await load()
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '操作失败'
   }
 }
 
@@ -282,6 +293,20 @@ onBeforeUnmount(() => {
               </td>
               <td class="px-4 py-3 text-right">
                 <div v-if="item.session" class="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium"
+                    :class="
+                      item.session.precheck_exempted
+                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                    "
+                    title="允许该队在赛前检查存在受限窗口时暂时进入"
+                    @click="toggleExemption(item.session!.session_id, item.team_code, Boolean(item.session!.precheck_exempted))"
+                  >
+                    <ShieldCheck class="h-3.5 w-3.5" />
+                    {{ item.session.precheck_exempted ? '已豁免' : '豁免放行' }}
+                  </button>
                   <button
                     type="button"
                     class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent disabled:opacity-50"

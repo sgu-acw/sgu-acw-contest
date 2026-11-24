@@ -65,6 +65,23 @@ def init_db() -> None:
                     "ALTER TABLE contests ADD COLUMN browser_config_json TEXT NOT NULL DEFAULT '{}'"
                 )
             )
+        if contest_cols and "allow_precheck_bypass" not in contest_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contests "
+                    "ADD COLUMN allow_precheck_bypass BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
+        sess_cols = {
+            row[1] for row in conn.execute(text("PRAGMA table_info(contest_sessions)")).all()
+        }
+        if sess_cols and "precheck_exempted" not in sess_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contest_sessions "
+                    "ADD COLUMN precheck_exempted BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
 
 
 def get_session() -> Iterator[Session]:

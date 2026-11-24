@@ -65,6 +65,7 @@ export interface ContestRecord {
   heartbeat_interval_sec: number
   window_scan_interval_sec: number
   consent_version: string
+  allow_precheck_bypass?: boolean
   has_unlock_pin: boolean
   public_key_pem: string
   team_count: number
@@ -92,6 +93,7 @@ export interface MonitorOverviewItem {
     display_name: string
     machine_id: string
     machine_released: boolean
+    precheck_exempted?: boolean
     platform: string
     hostname: string
     mode: string
@@ -267,6 +269,12 @@ export const dashboardApi = {
     req<{ ok: boolean; command_id: string; status: string }>(
       `/api/monitor/sessions/${encodeURIComponent(sessionId)}/request-screenshot`,
       { method: 'POST' },
+    ),
+
+  setPrecheckExemption: (sessionId: string, exempted: boolean) =>
+    req<{ ok: boolean; session_id: string; precheck_exempted: boolean }>(
+      `/api/monitor/sessions/${encodeURIComponent(sessionId)}/precheck-exemption`,
+      { method: 'POST', body: JSON.stringify({ exempted }) },
     ),
 
   verifyReport: (report: Record<string, unknown>, persist = true) =>
