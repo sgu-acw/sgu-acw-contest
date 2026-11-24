@@ -89,7 +89,7 @@ class TeamIn(BaseModel):
     team_name: str = Field(min_length=1, max_length=128)
     captain_student_id: str = Field(min_length=1, max_length=32)
     captain_name: str = Field(min_length=1, max_length=64)
-    members: list[TeamMemberIn] = Field(default_factory=list)
+    members: list[TeamMemberIn] | None = None
 
 
 class TeamImportRequest(BaseModel):

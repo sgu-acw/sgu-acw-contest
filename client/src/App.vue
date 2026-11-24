@@ -59,9 +59,23 @@ function toggleTheme() {
 
 const apiBaseUrl = ref(localStorage.getItem('contest_api_base') || 'https://contest.zh314.xyz')
 const publicContests = ref<PublicContestSummary[]>([])
+const now = ref(Date.now())
+let contestClock: number | undefined
+let contestListRequest = 0
+const openContests = computed(() =>
+  publicContests.value.flatMap((contest): PublicContestSummary[] => {
+    if (Date.parse(contest.end_at) <= now.value || contest.phase === 'ended') return []
+    return [{ ...contest, phase: Date.parse(contest.start_at) > now.value ? 'upcoming' : 'running' }]
+  }),
+)
 const loadingContests = ref(true)
 const offlineBanner = ref(false)
 const selectedSlug = ref('')
+watch(openContests, (rows) => {
+  if (!rows.some((contest) => contest.slug === selectedSlug.value)) {
+    selectedSlug.value = rows[0]?.slug ?? ''
+  }
+})
 
 const showAdvanced = ref(false)
 const manualSlug = ref('')
@@ -255,6 +269,7 @@ watch(
 )
 
 async function refreshContestList() {
+  const request = ++contestListRequest
   if (!bridge) {
     loadingContests.value = false
     error.value = '当前未在桌面客户端中运行，请通过客户端程序打开。'
@@ -267,15 +282,14 @@ async function refreshContestList() {
   localStorage.setItem('contest_api_base', base)
   try {
     const list = await bridge.listPublicContests(base)
-    publicContests.value = list
-    if (list.length > 0 && !list.some((c) => c.slug === selectedSlug.value)) {
-      selectedSlug.value = list[0].slug
-    }
+    if (request === contestListRequest) publicContests.value = list
   } catch {
-    publicContests.value = []
-    offlineBanner.value = true
+    if (request === contestListRequest) {
+      publicContests.value = []
+      offlineBanner.value = true
+    }
   } finally {
-    loadingContests.value = false
+    if (request === contestListRequest) loadingContests.value = false
   }
 }
 
@@ -296,8 +310,8 @@ async function afterPolicyLoaded(loaded: PolicyBundle) {
 }
 
 async function enterContest(slug?: string) {
-  if (!bridge) return
-  const targetSlug = (slug || selectedSlug.value || manualSlug.value).trim()
+  if (!bridge || busy.value) return
+  const targetSlug = (slug ?? selectedSlug.value).trim()
   if (!targetSlug) {
     error.value = '请先选择一场比赛'
     return
@@ -468,6 +482,7 @@ async function safeExit() {
 }
 
 onMounted(async () => {
+  contestClock = window.setInterval(() => { now.value = Date.now() }, 1000)
   const savedTheme = localStorage.getItem('contest_client_theme')
   if (savedTheme === 'light' || savedTheme === 'dark') {
     document.documentElement.classList.add(savedTheme)
@@ -480,13 +495,13 @@ onMounted(async () => {
     return
   }
 
+  unsub = bridge.onStateUpdate((next) => {
+    runtime.value = next
+  })
   runtime.value = await bridge.getRuntimeState()
   if (runtime.value?.loaded_policy) {
     policy.value = runtime.value.loaded_policy
   }
-  unsub = bridge.onStateUpdate((next) => {
-    runtime.value = next
-  })
 
   if (runtime.value?.active && !runtime.value.in_browser) {
     await runPrecheck()
@@ -505,6 +520,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  contestListRequest++
+  window.clearInterval(contestClock)
   unsub?.()
   chromeObserver?.disconnect()
   window.clearTimeout(blockedBannerTimer)
@@ -939,9 +956,9 @@ onBeforeUnmount(() => {
             正在获取比赛列表…
           </div>
 
-          <div v-else-if="publicContests.length > 0" class="space-y-2.5">
+          <div v-else-if="openContests.length > 0" class="space-y-2.5">
             <button
-              v-for="item in publicContests"
+              v-for="item in openContests"
               :key="item.slug"
               type="button"
               class="flex w-full items-center justify-between gap-4 rounded-lg border px-4 py-3.5 text-left transition-all"

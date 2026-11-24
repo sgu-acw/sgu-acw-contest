@@ -8,7 +8,6 @@ from __future__ import annotations
 import base64
 import json
 import re
-from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -36,6 +35,7 @@ from ..models import (
     PresenceIntervalRecord,
     ScreenshotRecord,
     Team,
+    as_utc,
     utcnow,
 )
 from ..oauth_client import exchange_workshop_oauth_code
@@ -51,10 +51,6 @@ from .contests import build_signed_policy
 router = APIRouter(prefix="/api/client", tags=["client"])
 
 _SAFE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9_-]+")
-
-
-def _as_utc(dt: datetime) -> datetime:
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def _safe_segment(raw: str) -> str:
@@ -77,6 +73,8 @@ def bind_client_session(
     if contest is None:
         raise HTTPException(status_code=404, detail="赛事不存在")
     assert contest.id is not None
+    if utcnow() >= as_utc(contest.end_at):
+        raise HTTPException(status_code=409, detail="比赛已结束")
 
     settings = get_settings()
     if payload.oauth_code:
@@ -224,7 +222,7 @@ def _take_pending_commands(db: Session, session_id: str) -> list[dict]:
         return []
     out = []
     for row in rows:
-        if _as_utc(row.expires_at) <= now:
+        if as_utc(row.expires_at) <= now:
             row.delivered_at = now
             db.add(row)
             continue
@@ -234,8 +232,8 @@ def _take_pending_commands(db: Session, session_id: str) -> list[dict]:
             {
                 "command_id": row.command_id,
                 "command_type": row.command_type,
-                "created_at": _as_utc(row.created_at).isoformat().replace("+00:00", "Z"),
-                "expires_at": _as_utc(row.expires_at).isoformat().replace("+00:00", "Z"),
+                "created_at": as_utc(row.created_at).isoformat().replace("+00:00", "Z"),
+                "expires_at": as_utc(row.expires_at).isoformat().replace("+00:00", "Z"),
             }
         )
     return out
@@ -272,7 +270,7 @@ def client_heartbeat(
     now = utcnow()
     delta_ms = 0
     if session.last_heartbeat_at is not None and session.status == "active":
-        raw_delta = int((now - _as_utc(session.last_heartbeat_at)).total_seconds() * 1000)
+        raw_delta = int((now - as_utc(session.last_heartbeat_at)).total_seconds() * 1000)
         if 0 < raw_delta <= grace_ms:
             delta_ms = raw_delta
             session.server_presence_ms += delta_ms

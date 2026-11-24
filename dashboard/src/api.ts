@@ -65,6 +65,14 @@ export interface ContestRecord {
   heartbeat_interval_sec: number
   window_scan_interval_sec: number
   consent_version: string
+  consent_text?: string
+  screenshot?: {
+    enabled: boolean
+    interval_sec: number
+    jitter_sec: number
+    max_width: number
+    quality: number
+  }
   allow_precheck_bypass?: boolean
   has_unlock_pin: boolean
   public_key_pem: string

@@ -78,3 +78,22 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
+
+@layer components {
+  .contest-input {
+    @apply block h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50;
+  }
+
+  .contest-button,
+  .contest-button-primary {
+    @apply inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50;
+  }
+
+  .contest-button {
+    @apply border border-border bg-background hover:bg-accent;
+  }
+
+  .contest-button-primary {
+    @apply bg-primary text-primary-foreground hover:opacity-90;
+  }
+}

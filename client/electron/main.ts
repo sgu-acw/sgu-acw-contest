@@ -21,6 +21,7 @@ import {
   powerMonitor,
   shell,
   systemPreferences,
+  type WebFrameMain,
 } from 'electron'
 import {
   GENESIS_HASH,
@@ -41,6 +42,7 @@ import { scanVisibleWindows } from './window-detector.js'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
+let runtimeFrame: WebFrameMain | null = null
 let contestBrowser: RestrictedContestBrowser | null = null
 let allowForceClose = false
 
@@ -62,19 +64,15 @@ let inBrowserMode = false
 let offlineLocked = false
 let offlineSince: string | null = null
 let sessionPrecheckExempted = false
-let liveContestAllowBypass = false
+let liveContestAllowBypass: boolean | null = null
 
 function canBypassPrecheck(): boolean {
-  return Boolean(
-    loadedEnvelope?.policy.allow_precheck_bypass ||
-      liveContestAllowBypass ||
-      sessionPrecheckExempted,
-  )
+  return bypassSource() !== null
 }
 
 function bypassSource(): 'contest_policy' | 'proctor_session' | null {
   if (sessionPrecheckExempted) return 'proctor_session'
-  if (loadedEnvelope?.policy.allow_precheck_bypass || liveContestAllowBypass) return 'contest_policy'
+  if (liveContestAllowBypass ?? loadedEnvelope?.policy.allow_precheck_bypass) return 'contest_policy'
   return null
 }
 
@@ -226,9 +224,9 @@ function buildRuntimeSnapshot() {
 }
 
 function pushRuntimeState() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('session:state-updated', buildRuntimeSnapshot())
-  }
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isCrashed()) return
+  if (!runtimeFrame || runtimeFrame.isDestroyed()) return
+  runtimeFrame.send('session:state-updated', buildRuntimeSnapshot())
 }
 
 function stopMonitoringLoops() {
@@ -500,6 +498,9 @@ function registerIpcHandlers() {
     if (!check.valid) {
       throw new Error(check.reason || 'Ed25519 策略签验失败')
     }
+    if (Date.parse(envelope.policy.end_at) <= Date.now()) {
+      throw new Error('比赛已结束')
+    }
     loadedEnvelope = envelope
     return { valid: true, envelope }
   })
@@ -750,6 +751,8 @@ function registerIpcHandlers() {
           fallback: policy.server_policy.fallback,
         })
       }
+      sessionPrecheckExempted = false
+      liveContestAllowBypass = null
       startMonitoringRuntime(loadedEnvelope, store, resumed)
       return buildRuntimeSnapshot()
     },
@@ -943,7 +946,13 @@ function registerIpcHandlers() {
     return buildRuntimeSnapshot()
   })
 
-  ipcMain.handle('session:get-state', () => buildRuntimeSnapshot())
+  ipcMain.handle('session:get-state', (event) => {
+    if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
+      const frame = event.senderFrame
+      if (frame === event.sender.mainFrame) runtimeFrame = frame
+    }
+    return buildRuntimeSnapshot()
+  })
 }
 
 function createWindow() {
@@ -967,6 +976,15 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  })
+
+  mainWindow.webContents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) runtimeFrame = null
+  })
+  mainWindow.webContents.on('render-process-gone', () => { runtimeFrame = null })
+  mainWindow.on('closed', () => {
+    runtimeFrame = null
+    mainWindow = null
   })
 
   const devUrl = process.env.VITE_DEV_SERVER_URL

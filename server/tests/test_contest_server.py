@@ -141,6 +141,119 @@ def test_signed_policy_and_emergency_pin(client, proctor_headers):
     assert ok2 is False
 
 
+def test_finished_contests_leave_discovery_and_remain_manageable(client, proctor_headers):
+    active = _create_sample_contest(client, proctor_headers, slug="active")
+    future = _create_sample_contest(client, proctor_headers, slug="future")
+    now = datetime.now(UTC)
+    assert (
+        client.patch(
+            "/api/contests/future",
+            headers=proctor_headers,
+            json={
+                "start_at": (now + timedelta(hours=1)).isoformat(),
+                "end_at": (now + timedelta(hours=2)).isoformat(),
+            },
+        ).status_code
+        == 200
+    )
+
+    ended = _create_sample_contest(client, proctor_headers, slug="ended")
+    assert (
+        client.patch(
+            "/api/contests/ended",
+            headers=proctor_headers,
+            json={"end_at": now.isoformat()},
+        ).status_code
+        == 200
+    )
+    public = client.get("/api/contests/public").json()
+    assert [(row["slug"], row["phase"]) for row in public] == [
+        (active["slug"], "running"),
+        (future["slug"], "upcoming"),
+    ]
+    assert {row["slug"] for row in client.get("/api/contests", headers=proctor_headers).json()} == {
+        active["slug"],
+        future["slug"],
+        ended["slug"],
+    }
+    assert client.get("/api/contests/ended/policy").status_code == 200
+    rejected = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "ended",
+            "machine_id": "machine-test",
+            "consent_version": "2026.1",
+            "consent_accepted_at": now.isoformat(),
+            "dev_student_id": "test-captain",
+        },
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"] == "比赛已结束"
+
+
+def test_contest_partial_update_validates_effective_times_and_preserves_policy(
+    client, proctor_headers
+):
+    contest = _create_sample_contest(client, proctor_headers)
+    endpoint = f"/api/contests/{contest['slug']}"
+    rules = [{"host": "auth.example.org", "path_prefixes": ["/login"]}]
+    response = client.patch(
+        endpoint,
+        headers=proctor_headers,
+        json={
+            "browser": {
+                "contest_url": "https://ac.nowcoder.com/acm/contest/100",
+                "auth_allowlist": rules,
+            }
+        },
+    )
+    assert response.status_code == 200
+    bad = client.patch(
+        endpoint, headers=proctor_headers, json={"end_at": contest["start_at"], "title": "不会保存"}
+    )
+    assert bad.status_code == 400
+    assert client.get(f"{endpoint}/policy").json()["policy"]["title"] == contest["title"]
+
+    response = client.patch(
+        endpoint,
+        headers=proctor_headers,
+        json={"title": "校赛决赛", "contest_url": "https://ac.nowcoder.com/acm/contest/200"},
+    )
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["title"] == "校赛决赛"
+    for field in ("start_at", "end_at", "mode", "screenshot", "public_key_pem", "has_unlock_pin"):
+        assert updated[field] == contest[field]
+    assert updated["browser"]["auth_allowlist"] == rules
+    nav_paths = updated["browser"]["navigation_allowlist"][0]["path_prefixes"]
+    assert "/acm/contest/200" in nav_paths and "/acm/contest/100" not in nav_paths
+
+
+def test_captain_import_preserves_existing_members_when_omitted(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    _import_sample_team(client, proctor_headers)
+    endpoint = f"/api/contests/{contest['slug']}/teams"
+    original = client.get(endpoint, headers=proctor_headers).json()[0]
+    response = client.post(
+        f"{endpoint}/import",
+        headers=proctor_headers,
+        json={
+            "teams": [
+                {
+                    "team_code": original["team_code"],
+                    "team_name": "新队名",
+                    "captain_student_id": original["captain_student_id"],
+                    "captain_name": original["captain_name"],
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200
+    updated = client.get(endpoint, headers=proctor_headers).json()[0]
+    assert updated["team_name"] == "新队名"
+    assert updated["members"] == original["members"]
+
+
 def test_captain_only_single_machine_bind_and_resume_same_session(client, proctor_headers):
     _create_sample_contest(client, proctor_headers)
     _import_sample_team(client, proctor_headers)

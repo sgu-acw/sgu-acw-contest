@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Activity, AlertCircle, FileCheck2, KeyRound, Loader2, LogOut, Moon, Settings, Sun } from 'lucide-vue-next'
 import { ApiError, dashboardApi, getToken, setToken, type ContestRecord, type ProctorInfo } from './api'
 import ContestManager from './components/ContestManager.vue'
@@ -22,6 +22,14 @@ const oauthMeta = ref<{
 const activeTab = ref<'monitor' | 'contests' | 'reports'>('monitor')
 const contests = ref<ContestRecord[]>([])
 const selectedSlug = ref('')
+const now = ref(Date.now())
+let contestRequest = 0
+let clock: number | undefined
+const openContests = computed(() => contests.value.filter((contest) => Date.parse(contest.end_at) > now.value))
+const archivedContests = computed(() => contests.value.filter((contest) => Date.parse(contest.end_at) <= now.value))
+const monitorSlug = computed(() =>
+  openContests.value.find((contest) => contest.slug === selectedSlug.value)?.slug ?? openContests.value[0]?.slug ?? '',
+)
 
 // 与工作坊主站完全一致的浅色/深色主题切换
 const isDark = ref(false)
@@ -88,20 +96,48 @@ async function submitDevLogin() {
 function logout() {
   setToken('')
   proctor.value = null
+  contestRequest++
+  contests.value = []
+  selectedSlug.value = ''
 }
 
 async function loadContests() {
+  const request = ++contestRequest
   try {
-    contests.value = await dashboardApi.listContests()
-    if (!selectedSlug.value && contests.value.length > 0) {
-      selectedSlug.value = contests.value[0].slug
+    const rows = await dashboardApi.listContests()
+    if (request !== contestRequest) return
+    contests.value = rows
+    if (!rows.some((contest) => contest.slug === selectedSlug.value)) {
+      selectedSlug.value = monitorSlug.value
     }
-  } catch {
-    contests.value = []
+  } catch (err) {
+    if (request === contestRequest) {
+      contestListError.value = err instanceof ApiError ? err.message : '读取赛事列表失败'
+    }
+    return
   }
+  contestListError.value = ''
 }
 
+const contestListError = ref('')
+watch(activeTab, (tab) => {
+  if (tab === 'contests') void loadContests()
+})
+function upsertContest(contest: ContestRecord) {
+  contestRequest++
+  const index = contests.value.findIndex((row) => row.slug === contest.slug)
+  if (index === -1) contests.value.unshift(contest)
+  else contests.value[index] = contest
+  void loadContests()
+}
+
+onBeforeUnmount(() => {
+  window.clearInterval(clock)
+  contestRequest++
+})
+
 onMounted(async () => {
+  clock = window.setInterval(() => { now.value = Date.now() }, 1000)
   const savedTheme = localStorage.getItem('contest_dash_theme')
   if (savedTheme === 'light' || savedTheme === 'dark') {
     document.documentElement.classList.add(savedTheme)
@@ -166,14 +202,27 @@ onMounted(async () => {
 
         <div class="flex items-center gap-2">
           <select
-            v-if="proctor && contests.length"
-            v-model="selectedSlug"
-            aria-label="切换赛事"
-            class="h-8 max-w-[220px] truncate rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            v-if="proctor && activeTab === 'monitor' && openContests.length"
+            :value="monitorSlug"
+            aria-label="切换监考赛事"
+            class="contest-input max-w-[7rem] truncate sm:max-w-[220px]"
+            @change="selectedSlug = ($event.target as HTMLSelectElement).value"
           >
-            <option v-for="c in contests" :key="c.slug" :value="c.slug">
-              {{ c.title }}
-            </option>
+            <option v-for="c in openContests" :key="c.slug" :value="c.slug">{{ c.title }}</option>
+          </select>
+          <select
+            v-if="proctor && activeTab === 'reports' && contests.length"
+            v-model="selectedSlug"
+            aria-label="切换凭证所属赛事"
+            class="contest-input max-w-[7rem] truncate sm:max-w-[220px]"
+          >
+            <option value="" disabled>选择赛事</option>
+            <optgroup v-if="openContests.length" label="未结束">
+              <option v-for="c in openContests" :key="c.slug" :value="c.slug">{{ c.title }}</option>
+            </optgroup>
+            <optgroup v-if="archivedContests.length" label="已结束">
+              <option v-for="c in archivedContests" :key="c.slug" :value="c.slug">{{ c.title }}</option>
+            </optgroup>
           </select>
 
           <button
@@ -319,16 +368,22 @@ onMounted(async () => {
           </nav>
         </div>
 
+        <div v-if="contestListError" class="flex flex-wrap items-center gap-2 text-sm text-destructive" role="alert">
+          {{ contestListError }}
+          <button type="button" class="contest-button text-foreground" @click="loadContests">重试</button>
+        </div>
         <LiveMonitor
           v-if="activeTab === 'monitor'"
-          :contest-slug="selectedSlug"
+          :contest-slug="monitorSlug"
           @go-contests="activeTab = 'contests'"
         />
         <ContestManager
           v-else-if="activeTab === 'contests'"
           :contests="contests"
           :selected-slug="selectedSlug"
+          :now="now"
           @refresh="loadContests"
+          @saved="upsertContest"
           @select="selectedSlug = $event"
         />
         <ReportVerifier v-else :contest-slug="selectedSlug" />

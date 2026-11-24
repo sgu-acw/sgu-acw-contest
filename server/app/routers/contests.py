@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
@@ -21,6 +22,7 @@ from ..models import (
     ContestSession,
     ProctorSession,
     Team,
+    as_utc,
     build_default_browser_policy,
 )
 from ..schemas import ContestCreate, ContestUpdate, TeamImportRequest
@@ -29,8 +31,23 @@ router = APIRouter(prefix="/api/contests", tags=["contests"])
 
 
 def _iso_utc(dt: datetime) -> str:
-    aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-    return aware.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return as_utc(dt).isoformat().replace("+00:00", "Z")
+
+
+def _validated_title(title: str) -> str:
+    if not title.strip():
+        raise HTTPException(status_code=400, detail="请输入比赛名称")
+    return title.strip()
+
+
+def _validated_contest_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url.strip())
+        if parsed.scheme in {"http", "https"} and parsed.hostname:
+            return url.strip()
+    except ValueError:
+        pass
+    raise HTTPException(status_code=400, detail="请输入有效的 HTTP 或 HTTPS 比赛入口")
 
 
 def _resolved_browser_policy(contest: Contest) -> dict[str, Any]:
@@ -91,6 +108,7 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
         "heartbeat_interval_sec": contest.heartbeat_interval_sec,
         "window_scan_interval_sec": contest.window_scan_interval_sec,
         "consent_version": contest.consent_version,
+        "consent_text": contest.consent_text,
         "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
         "has_unlock_pin": bool(contest.standalone_unlock_hash),
         "public_key_pem": contest.ed25519_public_pem,
@@ -107,30 +125,19 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
 def list_public_contests(db: Session = Depends(get_session)) -> list[dict[str, Any]]:
     """公开赛事列表：供参赛客户端启动时自动发现可选比赛，只返回标题、起止时间与状态。"""
     now = datetime.now(UTC)
-    rows = list(db.exec(select(Contest).order_by(Contest.start_at.desc())).all())  # type: ignore[attr-defined]
-    items: list[dict[str, Any]] = []
-    for c in rows:
-        start = c.start_at if c.start_at.tzinfo is not None else c.start_at.replace(tzinfo=UTC)
-        end = c.end_at if c.end_at.tzinfo is not None else c.end_at.replace(tzinfo=UTC)
-        if now < start:
-            phase = "upcoming"
-        elif now <= end:
-            phase = "running"
-        else:
-            phase = "ended"
-        items.append(
-            {
-                "slug": c.slug,
-                "title": c.title,
-                "start_at": _iso_utc(start),
-                "end_at": _iso_utc(end),
-                "mode": c.mode,
-                "phase": phase,
-            }
-        )
-    # 正在进行的排最前，其次即将开始，已结束放后面
-    rank = {"running": 0, "upcoming": 1, "ended": 2}
-    items.sort(key=lambda item: (rank.get(item["phase"], 9), item["start_at"]))
+    rows = db.exec(select(Contest).where(Contest.end_at > now)).all()
+    items = [
+        {
+            "slug": contest.slug,
+            "title": contest.title,
+            "start_at": _iso_utc(contest.start_at),
+            "end_at": _iso_utc(contest.end_at),
+            "mode": contest.mode,
+            "phase": "upcoming" if now < as_utc(contest.start_at) else "running",
+        }
+        for contest in rows
+    ]
+    items.sort(key=lambda item: (item["phase"] != "running", item["start_at"]))
     return items
 
 
@@ -149,7 +156,8 @@ def create_contest(
     _proctor: ProctorSession = Depends(require_proctor),
     db: Session = Depends(get_session),
 ) -> dict[str, Any]:
-    if payload.end_at <= payload.start_at:
+    start_at, end_at = as_utc(payload.start_at), as_utc(payload.end_at)
+    if end_at <= start_at:
         raise HTTPException(status_code=400, detail="结束时间必须晚于开始时间")
     if db.exec(select(Contest).where(Contest.slug == payload.slug)).first() is not None:
         raise HTTPException(status_code=409, detail="赛事标识 slug 已存在")
@@ -165,9 +173,8 @@ def create_contest(
     )
     allowed = payload.allowed_apps if payload.allowed_apps is not None else DEFAULT_ALLOWED_APPS
 
-    browser_policy = build_default_browser_policy(
-        payload.browser.contest_url if payload.browser else payload.contest_url
-    )
+    contest_url = payload.browser.contest_url if payload.browser else payload.contest_url
+    browser_policy = build_default_browser_policy(_validated_contest_url(contest_url))
     if payload.browser:
         if payload.browser.navigation_allowlist is not None:
             browser_policy["navigation_allowlist"] = [
@@ -182,9 +189,9 @@ def create_contest(
 
     contest = Contest(
         slug=payload.slug,
-        title=payload.title.strip(),
-        start_at=payload.start_at,
-        end_at=payload.end_at,
+        title=_validated_title(payload.title),
+        start_at=start_at,
+        end_at=end_at,
         mode=payload.mode,
         fallback=payload.fallback,
         api_base_url=payload.api_base_url.strip().rstrip("/"),
@@ -217,12 +224,17 @@ def update_contest(
     contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
     if contest is None:
         raise HTTPException(status_code=404, detail="赛事不存在")
+    if payload.start_at is not None or payload.end_at is not None:
+        start_at = as_utc(payload.start_at or contest.start_at)
+        end_at = as_utc(payload.end_at or contest.end_at)
+        if end_at <= start_at:
+            raise HTTPException(status_code=400, detail="结束时间必须晚于开始时间")
+        if payload.start_at is not None:
+            contest.start_at = start_at
+        if payload.end_at is not None:
+            contest.end_at = end_at
     if payload.title is not None:
-        contest.title = payload.title.strip()
-    if payload.start_at is not None:
-        contest.start_at = payload.start_at
-    if payload.end_at is not None:
-        contest.end_at = payload.end_at
+        contest.title = _validated_title(payload.title)
     if payload.mode is not None:
         contest.mode = payload.mode
     if payload.fallback is not None:
@@ -230,21 +242,26 @@ def update_contest(
     if payload.api_base_url is not None:
         contest.api_base_url = payload.api_base_url.strip().rstrip("/")
     if payload.contest_url is not None or payload.browser is not None:
+        current = _resolved_browser_policy(contest)
+        current_defaults = build_default_browser_policy(current["contest_url"])
         next_url = (
             payload.browser.contest_url
-            if payload.browser is not None
-            else (payload.contest_url or _resolved_browser_policy(contest).get("contest_url", ""))
+            if payload.browser
+            else payload.contest_url
+            if payload.contest_url is not None
+            else current["contest_url"]
         )
-        bp = build_default_browser_policy(str(next_url))
-        if payload.browser is not None:
-            if payload.browser.navigation_allowlist is not None:
-                bp["navigation_allowlist"] = [
-                    r.model_dump() for r in payload.browser.navigation_allowlist
-                ]
-            if payload.browser.auth_allowlist is not None:
-                bp["auth_allowlist"] = [r.model_dump() for r in payload.browser.auth_allowlist]
-            if payload.browser.resource_allowlist_hosts is not None:
-                bp["resource_allowlist_hosts"] = payload.browser.resource_allowlist_hosts
+        bp = build_default_browser_policy(_validated_contest_url(next_url))
+        for field in ("navigation_allowlist", "auth_allowlist", "resource_allowlist_hosts"):
+            if field in current and current[field] != current_defaults[field]:
+                bp[field] = current[field]
+            rules = getattr(payload.browser, field, None)
+            if rules is not None:
+                bp[field] = (
+                    rules
+                    if field == "resource_allowlist_hosts"
+                    else [rule.model_dump() for rule in rules]
+                )
         contest.browser_config_json = json.dumps(bp, ensure_ascii=False)
     if payload.heartbeat_interval_sec is not None:
         contest.heartbeat_interval_sec = payload.heartbeat_interval_sec
@@ -328,12 +345,13 @@ def import_teams(
         existing = db.exec(
             select(Team).where(Team.contest_id == contest.id, Team.team_code == team_code)
         ).first()
-        members_json = json.dumps([m.model_dump() for m in item.members], ensure_ascii=False)
+        members_json = json.dumps([m.model_dump() for m in item.members or []], ensure_ascii=False)
         if existing is not None:
             existing.team_name = item.team_name.strip()
             existing.captain_student_id = captain_sid
             existing.captain_name = item.captain_name.strip()
-            existing.members_json = members_json
+            if item.members is not None:
+                existing.members_json = members_json
             db.add(existing)
             updated += 1
         else:
