@@ -54,7 +54,8 @@ def init_db() -> None:
         if shot_cols and "trigger" not in shot_cols:
             conn.execute(
                 text(
-                    "ALTER TABLE screenshots ADD COLUMN trigger VARCHAR(24) NOT NULL DEFAULT 'scheduled'"
+                    "ALTER TABLE screenshots "
+                    "ADD COLUMN trigger VARCHAR(24) NOT NULL DEFAULT 'scheduled'"
                 )
             )
         contest_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contests)")).all()}
