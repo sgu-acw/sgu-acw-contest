@@ -19,8 +19,9 @@ class Settings(BaseSettings):
     storage_dir: str = "./storage"
 
     # 工作坊 OAuth 2.0 + PKCE 配置（仅认证对接，业务完全隔离）
-    workshop_public_url: str = "https://acw.sgu.edu.cn"
+    workshop_public_url: str = "https://sgu-acw.zh314.xyz"
     workshop_api_base: str = "http://127.0.0.1:8091"
+    workshop_origin_secret: str = ""
     oauth_client_id: str = ""
     oauth_client_secret: str = ""
     oauth_redirect_uri: str = "http://127.0.0.1:5174/oauth/callback"

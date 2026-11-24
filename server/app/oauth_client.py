@@ -42,8 +42,11 @@ def exchange_workshop_oauth_code(
         payload["code_verifier"] = code_verifier
 
     url = f"{settings.workshop_api_base.rstrip('/')}/api/oauth/token"
+    headers: dict[str, str] = {}
+    if settings.workshop_origin_secret:
+        headers["X-Origin-Secret"] = settings.workshop_origin_secret
     try:
-        resp = httpx.post(url, json=payload, timeout=10.0)
+        resp = httpx.post(url, json=payload, headers=headers, timeout=10.0)
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502,
