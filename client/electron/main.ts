@@ -11,7 +11,17 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BrowserWindow, app, dialog, ipcMain, nativeTheme, powerMonitor } from 'electron'
+import {
+  BrowserWindow,
+  Notification,
+  app,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  powerMonitor,
+  shell,
+  systemPreferences,
+} from 'electron'
 import {
   GENESIS_HASH,
   verifyPolicyEnvelope,
@@ -21,15 +31,17 @@ import {
   type WindowScanResult,
 } from '@sgu-acw/contest-protocol'
 import { LocalAuditStore, type PersistedSessionState } from './audit-store.js'
+import { RestrictedContestBrowser, type ContestBrowserState } from './contest-browser.js'
 import { runWorkshopOAuthLoopback } from './oauth-loopback.js'
 import { MonotonicPresenceTracker } from './presence.js'
 import { SilentScreenshotScheduler } from './screenshot.js'
-import { ContestSyncEngine } from './sync-engine.js'
+import { ContestSyncEngine, type RemoteClientCommand } from './sync-engine.js'
 import { scanVisibleWindows } from './window-detector.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
+let contestBrowser: RestrictedContestBrowser | null = null
 let allowForceClose = false
 
 // 当前加载的已验签策略
@@ -42,9 +54,11 @@ let syncEngine: ContestSyncEngine | null = null
 let screenshotScheduler: SilentScreenshotScheduler | null = null
 let scanTimer: NodeJS.Timeout | null = null
 let heartbeatTimer: NodeJS.Timeout | null = null
+let commandTimer: NodeJS.Timeout | null = null
 let latestScan: WindowScanResult | null = null
 let activeViolationKeys = new Set<string>()
 let sessionActive = false
+let inBrowserMode = false
 
 function storageRoot(): string {
   const dir = join(app.getPath('userData'), 'sgu-acw-contest')
@@ -68,15 +82,42 @@ function getOrCreateMachineId(): string {
   return generated
 }
 
+function getScreenPermissionStatus(): string {
+  if (process.platform === 'darwin') {
+    try {
+      return systemPreferences.getMediaAccessStatus('screen')
+    } catch {
+      return 'unknown'
+    }
+  }
+  return 'granted'
+}
+
 function buildRuntimeSnapshot() {
+  const emptyBrowser: ContestBrowserState = {
+    attached: false,
+    visible: false,
+    url: '',
+    title: '',
+    canGoBack: false,
+    canGoForward: false,
+    loading: false,
+    lastBlockedUrl: '',
+    lastBlockedAt: null,
+  }
   if (!auditStore || !presenceTracker) {
     return {
       active: false,
+      in_browser: false,
       loaded_policy: loadedEnvelope?.policy ?? null,
       session: null,
       client_mono_ms: 0,
       latest_scan: latestScan,
       sync: null,
+      browser: contestBrowser?.getState() ?? emptyBrowser,
+      screen_permission: getScreenPermissionStatus(),
+      exit_count: 0,
+      total_violation_count: 0,
       chain_seq: 0,
       chain_head_hash: GENESIS_HASH,
       screenshot_count: 0,
@@ -84,17 +125,26 @@ function buildRuntimeSnapshot() {
     }
   }
   const st = auditStore.getState()
+  const exitCount = st.entries.filter((e) => e.payload.event_type === 'CLIENT_EXITED').length
+  const totalViolations = st.entries.filter(
+    (e) => e.payload.event_type === 'WINDOW_VIOLATION_ENTER',
+  ).length
   return {
     active: sessionActive,
+    in_browser: inBrowserMode,
     loaded_policy: loadedEnvelope?.policy ?? st.signed_policy.policy,
     session: st.session,
     client_mono_ms: presenceTracker.getTotalMonoMs(),
     latest_scan: latestScan,
     sync: syncEngine?.getSnapshot() ?? null,
+    browser: contestBrowser?.getState() ?? emptyBrowser,
+    screen_permission: getScreenPermissionStatus(),
+    exit_count: exitCount,
+    total_violation_count: totalViolations,
     chain_seq: auditStore.getHeadSeq(),
     chain_head_hash: auditStore.getHeadHash(),
     screenshot_count: st.screenshots.length,
-    recent_events: st.entries.slice(-15).reverse(),
+    recent_events: st.entries.slice(-20).reverse(),
   }
 }
 
@@ -113,8 +163,43 @@ function stopMonitoringLoops() {
     clearInterval(heartbeatTimer)
     heartbeatTimer = null
   }
+  if (commandTimer) {
+    clearInterval(commandTimer)
+    commandTimer = null
+  }
   screenshotScheduler?.stop()
   screenshotScheduler = null
+}
+
+async function handleRemoteCommands(commands: RemoteClientCommand[]) {
+  if (!commands.length || !auditStore || !presenceTracker || !screenshotScheduler) return
+  for (const cmd of commands) {
+    if (cmd.command_type !== 'CAPTURE_SCREENSHOT') continue
+    try {
+      const captured = await screenshotScheduler.captureOnce()
+      if (!captured) continue
+      auditStore.addScreenshot(captured.manifest)
+      auditStore.append('SCREENSHOT_CAPTURED', presenceTracker.nowMonoMs(), {
+        screenshot_id: captured.manifest.screenshot_id,
+        sha256: captured.manifest.sha256,
+        bytes_length: captured.manifest.bytes_length,
+        trigger: 'manual',
+        command_id: cmd.command_id,
+      })
+      await syncEngine?.uploadScreenshotNow({
+        screenshotId: captured.manifest.screenshot_id,
+        capturedAt: captured.manifest.captured_at,
+        sha256: captured.manifest.sha256,
+        jpegBuffer: captured.jpegBuffer,
+        trigger: 'manual',
+        commandId: cmd.command_id,
+      })
+      await syncEngine?.flushPending()
+      pushRuntimeState()
+    } catch {
+      // 截屏失败时保持主循环不中断
+    }
+  }
 }
 
 async function runOneWindowScan() {
@@ -132,12 +217,12 @@ async function runOneWindowScan() {
   }
 
   const nextKeys = new Set<string>()
-  const byKey = new Map<string, WindowRuleMatch>()
+  const newlyEntered: WindowRuleMatch[] = []
   for (const m of result.matches) {
-    const key = `${m.rule_id}|${m.pid}|${m.title}`
+    const key = `${m.rule_id}|${m.pid}|${m.process_name}|${m.title}`
     nextKeys.add(key)
-    byKey.set(key, m)
     if (!activeViolationKeys.has(key)) {
+      newlyEntered.push(m)
       auditStore.append('WINDOW_VIOLATION_ENTER', presenceTracker.nowMonoMs(), {
         rule_id: m.rule_id,
         rule_label: m.rule_label,
@@ -148,18 +233,47 @@ async function runOneWindowScan() {
       })
     }
   }
+  let stateChanged = newlyEntered.length > 0
   for (const oldKey of activeViolationKeys) {
     if (!nextKeys.has(oldKey)) {
-      const [rule_id, pidStr, ...titleParts] = oldKey.split('|')
+      stateChanged = true
+      const [rule_id, pidStr, procName, ...titleParts] = oldKey.split('|')
       auditStore.append('WINDOW_VIOLATION_EXIT', presenceTracker.nowMonoMs(), {
         rule_id,
         pid: Number(pidStr || 0),
+        process_name: procName || '',
         title: titleParts.join('|'),
       })
     }
   }
   activeViolationKeys = nextKeys
+
+  // 首次检测到受限窗口时发系统桌面软提醒，选手切在 IDE 里也能及时看到
+  if (newlyEntered.length > 0 && Notification.isSupported()) {
+    const summary = newlyEntered
+      .slice(0, 2)
+      .map((m) => `${m.process_name}${m.title ? `（${m.title}）` : ''}`)
+      .join('、')
+    new Notification({
+      title: '校赛客户端提醒',
+      body: `检测到桌面打开了受限窗口：${summary}，请及时关闭。`,
+      silent: false,
+    }).show()
+  }
+
   pushRuntimeState()
+
+  // 状态发生变化时立即同步给监考端，不必等到下一次心跳周期
+  if (stateChanged && syncEngine) {
+    const cmds = await syncEngine.sendHeartbeat({
+      detectorStatus: result.detector_status,
+      detectorDetail: result.detector_detail,
+      visibleCount: result.visible_count,
+      activeViolations: result.matches,
+    })
+    await syncEngine.flushPending()
+    await handleRemoteCommands(cmds)
+  }
 }
 
 function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAuditStore, resumed: boolean) {
@@ -203,7 +317,10 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
       pushRuntimeState()
     },
   )
-  screenshotScheduler.start(st.session.consent_accepted_at)
+  // 隐私底线：单机模式绝不自动悄悄攒本地截图；在线模式仅按策略或监考人工按需抓拍
+  if (st.session.mode === 'assisted') {
+    screenshotScheduler.start(st.session.consent_accepted_at)
+  }
 
   sessionActive = true
   void runOneWindowScan()
@@ -217,15 +334,25 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
   heartbeatTimer = setInterval(async () => {
     if (!presenceTracker || !auditStore || !syncEngine) return
     auditStore.updatePresence(presenceTracker.getIntervals())
-    await syncEngine.sendHeartbeat({
+    const cmds = await syncEngine.sendHeartbeat({
       detectorStatus: latestScan?.detector_status ?? 'OK',
       detectorDetail: latestScan?.detector_detail ?? '',
       visibleCount: latestScan?.visible_count ?? 0,
       activeViolations: latestScan?.matches ?? [],
     })
     await syncEngine.flushPending()
+    await handleRemoteCommands(cmds)
     pushRuntimeState()
   }, hbMs)
+
+  // 在线模式下每 3 秒轻量化检查一次监考远程指令（如手动立即截图）
+  if (st.session.mode === 'assisted') {
+    commandTimer = setInterval(async () => {
+      if (!syncEngine || !sessionActive) return
+      const cmds = await syncEngine.pollCommands()
+      await handleRemoteCommands(cmds)
+    }, 3000)
+  }
 
   void syncEngine.flushPending()
   pushRuntimeState()
@@ -247,6 +374,8 @@ async function finalizeSessionAndExit(reason: string) {
     await syncEngine?.flushPending()
   }
   sessionActive = false
+  inBrowserMode = false
+  contestBrowser?.destroy()
   stopMonitoringLoops()
   allowForceClose = true
   mainWindow?.close()
@@ -575,6 +704,84 @@ function registerIpcHandlers() {
       auditStore?.append('EMERGENCY_PIN_VERIFIED', presenceTracker?.nowMonoMs() ?? 0, { action: 'exit' })
     }
     await finalizeSessionAndExit('user_requested_safe_exit')
+    return { ok: true }
+  })
+
+  ipcMain.handle('precheck:run', async () => {
+    if (!loadedEnvelope) throw new Error('请先选择比赛')
+    const scan = await scanVisibleWindows(loadedEnvelope.policy.forbidden_apps)
+    latestScan = scan
+    const blocking = scan.matches.filter((m) => m.severity === 'violation')
+    return {
+      platform: process.platform,
+      screen_permission: getScreenPermissionStatus(),
+      scan,
+      has_blocking_violations: blocking.length > 0,
+    }
+  })
+
+  ipcMain.handle('system:open-screen-settings', async () => {
+    if (process.platform === 'darwin') {
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+      )
+    }
+    return { ok: true }
+  })
+
+  ipcMain.handle('browser:enter', (_e, args: { topOffset?: number }) => {
+    if (!mainWindow || !loadedEnvelope) throw new Error('比赛尚未就绪')
+    if (auditStore && presenceTracker) {
+      auditStore.append('PRECHECK_COMPLETED', presenceTracker.nowMonoMs(), {
+        detector_status: latestScan?.detector_status ?? 'OK',
+        visible_count: latestScan?.visible_count ?? 0,
+        active_warnings: latestScan?.matches.length ?? 0,
+      })
+    }
+    // 进入受限牛客浏览器时自动把窗口扩成舒适的做题尺寸
+    const [w, h] = mainWindow.getSize()
+    if (w < 1180 || h < 780) {
+      mainWindow.setSize(1280, 840, true)
+      mainWindow.center()
+    }
+    if (!contestBrowser) {
+      contestBrowser = new RestrictedContestBrowser(
+        mainWindow,
+        () => pushRuntimeState(),
+        (blockedUrl, kind) => {
+          if (auditStore && presenceTracker) {
+            auditStore.append('BLOCKED_NAVIGATION', presenceTracker.nowMonoMs(), {
+              url: blockedUrl,
+              kind,
+            })
+            void syncEngine?.flushPending()
+          }
+        },
+      )
+    }
+    inBrowserMode = true
+    contestBrowser.open(loadedEnvelope.policy.browser, args.topOffset ?? 52)
+    pushRuntimeState()
+    return buildRuntimeSnapshot()
+  })
+
+  ipcMain.handle('browser:layout', (_e, args: { visible?: boolean; topOffset?: number }) => {
+    if (!contestBrowser) return { ok: false }
+    if (typeof args.topOffset === 'number') {
+      contestBrowser.updateBounds(args.topOffset)
+    }
+    if (typeof args.visible === 'boolean') {
+      contestBrowser.setVisible(args.visible)
+    }
+    return { ok: true }
+  })
+
+  ipcMain.handle('browser:action', (_e, args: { action: 'back' | 'forward' | 'reload' | 'home' }) => {
+    if (!contestBrowser) return { ok: false }
+    if (args.action === 'back') contestBrowser.goBack()
+    else if (args.action === 'forward') contestBrowser.goForward()
+    else if (args.action === 'reload') contestBrowser.reload()
+    else if (args.action === 'home') contestBrowser.goHome()
     return { ok: true }
   })
 

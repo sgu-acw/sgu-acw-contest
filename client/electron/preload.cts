@@ -9,6 +9,8 @@ const api = {
   importPolicyFile: () => ipcRenderer.invoke('policy:import-file'),
   checkResumableSession: (contestId: string) =>
     ipcRenderer.invoke('session:check-resumable', { contestId }),
+  runPrecheck: () => ipcRenderer.invoke('precheck:run'),
+  openScreenSettings: () => ipcRenderer.invoke('system:open-screen-settings'),
   bindAssistedOAuth: (payload: {
     consentAcceptedAt: string
     resumeSessionId?: string
@@ -23,6 +25,12 @@ const api = {
     consentAcceptedAt: string
     emergencyPin?: string
   }) => ipcRenderer.invoke('session:start-standalone', payload),
+  enterContestBrowser: (topOffset?: number) =>
+    ipcRenderer.invoke('browser:enter', { topOffset }),
+  setBrowserLayout: (payload: { visible?: boolean; topOffset?: number }) =>
+    ipcRenderer.invoke('browser:layout', payload),
+  browserAction: (action: 'back' | 'forward' | 'reload' | 'home') =>
+    ipcRenderer.invoke('browser:action', { action }),
   verifyEmergencyPin: (pin: string) => ipcRenderer.invoke('session:verify-pin', { pin }),
   exportReport: () => ipcRenderer.invoke('session:export-report'),
   requestSafeExit: (pin?: string) => ipcRenderer.invoke('session:safe-exit', { pin }),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -15,6 +16,7 @@ from ..db import get_session
 from ..deps import require_proctor
 from ..models import (
     AuditEventRecord,
+    ClientCommand,
     Contest,
     ContestSession,
     HeartbeatRecord,
@@ -277,10 +279,41 @@ def session_detail(
                 "sha256": s.sha256,
                 "bytes_length": s.bytes_length,
                 "content_type": s.content_type,
+                "trigger": s.trigger,
                 "url": f"/api/monitor/screenshots/{s.screenshot_id}",
             }
             for s in shots
         ],
+    }
+
+
+@router.post("/sessions/{session_id}/request-screenshot")
+def request_manual_screenshot(
+    session_id: str,
+    proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """监考员手动向指定在线参赛机下发立即抓拍指令，客户端约 2-3 秒内响应回传。"""
+    sess = db.exec(select(ContestSession).where(ContestSession.session_id == session_id)).first()
+    if sess is None:
+        raise HTTPException(status_code=404, detail="参赛会话不存在")
+    if sess.consent_accepted_at is None:
+        raise HTTPException(status_code=400, detail="该会话尚未签署赛前知情同意")
+
+    cmd = ClientCommand(
+        command_id=str(uuid4()),
+        session_id=sess.session_id,
+        command_type="CAPTURE_SCREENSHOT",
+        requested_by=f"{proctor.display_name}({proctor.student_id})",
+        created_at=utcnow(),
+    )
+    db.add(cmd)
+    db.commit()
+    return {
+        "ok": True,
+        "command_id": cmd.command_id,
+        "session_id": sess.session_id,
+        "status": "queued",
     }
 
 

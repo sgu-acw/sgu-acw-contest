@@ -28,6 +28,7 @@ from ..db import get_session
 from ..deps import require_client_session
 from ..models import (
     AuditEventRecord,
+    ClientCommand,
     Contest,
     ContestSession,
     HeartbeatRecord,
@@ -203,6 +204,53 @@ def bind_client_session(
     }
 
 
+def _take_pending_commands(db: Session, session_id: str) -> list[dict]:
+    """取出尚未过期、尚未投递且未完成的监考远程指令并标记已投递。"""
+    now = utcnow()
+    rows = list(
+        db.exec(
+            select(ClientCommand)
+            .where(
+                ClientCommand.session_id == session_id,
+                ClientCommand.completed_at.is_(None),  # type: ignore[union-attr]
+                ClientCommand.delivered_at.is_(None),  # type: ignore[union-attr]
+            )
+            .order_by(ClientCommand.id)  # type: ignore[arg-type]
+        ).all()
+    )
+    if not rows:
+        return []
+    out = []
+    for row in rows:
+        if _as_utc(row.expires_at) <= now:
+            row.delivered_at = now
+            db.add(row)
+            continue
+        row.delivered_at = now
+        db.add(row)
+        out.append(
+            {
+                "command_id": row.command_id,
+                "command_type": row.command_type,
+                "created_at": _as_utc(row.created_at).isoformat().replace("+00:00", "Z"),
+                "expires_at": _as_utc(row.expires_at).isoformat().replace("+00:00", "Z"),
+            }
+        )
+    return out
+
+
+@router.get("/sessions/{session_id}/commands")
+def poll_client_commands(
+    session: ContestSession = Depends(require_client_session),
+    db: Session = Depends(get_session),
+) -> dict:
+    """客户端快速轮询监考后台下发的指令（如手动立即截图）。"""
+    commands = _take_pending_commands(db, session.session_id)
+    if commands:
+        db.commit()
+    return {"commands": commands}
+
+
 @router.post("/sessions/{session_id}/heartbeat")
 def client_heartbeat(
     payload: HeartbeatRequest,
@@ -245,12 +293,14 @@ def client_heartbeat(
             chain_seq=payload.chain_seq,
         )
     )
+    pending_commands = _take_pending_commands(db, session.session_id)
     db.commit()
     return {
         "ok": True,
         "server_time": now.isoformat().replace("+00:00", "Z"),
         "server_presence_ms": session.server_presence_ms,
         "delta_added_ms": delta_ms,
+        "pending_commands": pending_commands,
     }
 
 
@@ -414,14 +464,27 @@ def upload_screenshot(
         sha256=digest,
         bytes_length=len(raw_bytes),
         content_type=payload.content_type,
+        trigger=payload.trigger,
         storage_path=str(target_path),
     )
     db.add(row)
+    if payload.command_id:
+        cmd = db.exec(
+            select(ClientCommand).where(
+                ClientCommand.command_id == payload.command_id,
+                ClientCommand.session_id == session.session_id,
+            )
+        ).first()
+        if cmd is not None and cmd.completed_at is None:
+            cmd.completed_at = utcnow()
+            cmd.result_screenshot_id = row.screenshot_id
+            db.add(cmd)
     db.commit()
     return {
         "screenshot_id": row.screenshot_id,
         "sha256": row.sha256,
         "bytes_length": row.bytes_length,
+        "trigger": row.trigger,
         "duplicate": False,
     }
 

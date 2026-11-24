@@ -61,6 +61,7 @@ export interface ContestRecord {
   mode: 'assisted' | 'standalone'
   fallback: 'pin' | 'open'
   api_base_url: string
+  contest_url?: string
   heartbeat_interval_sec: number
   window_scan_interval_sec: number
   consent_version: string
@@ -162,6 +163,7 @@ export interface SessionDetailData {
     sha256: string
     bytes_length: number
     content_type: string
+    trigger?: 'scheduled' | 'manual'
     url: string
   }>
 }
@@ -260,6 +262,12 @@ export const dashboardApi = {
     req<{ ok: boolean }>(`/api/monitor/sessions/${encodeURIComponent(sessionId)}/release-machine`, {
       method: 'POST',
     }),
+
+  requestScreenshot: (sessionId: string) =>
+    req<{ ok: boolean; command_id: string; status: string }>(
+      `/api/monitor/sessions/${encodeURIComponent(sessionId)}/request-screenshot`,
+      { method: 'POST' },
+    ),
 
   verifyReport: (report: Record<string, unknown>, persist = true) =>
     req<ReportVerifyResponse>('/api/monitor/reports/verify', {

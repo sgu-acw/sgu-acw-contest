@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertCircle, AlertTriangle, Eye, Plus, RefreshCw, Unlock } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, Camera, Check, Eye, Plus, RefreshCw, Unlock } from 'lucide-vue-next'
 import { ApiError, dashboardApi, formatDurationMs, type MonitorOverview } from '../api'
 import SessionDetail from './SessionDetail.vue'
 
@@ -10,9 +10,35 @@ const emit = defineEmits<{ (e: 'go-contests'): void }>()
 const overview = ref<MonitorOverview | null>(null)
 const loading = ref(false)
 const error = ref('')
+const notice = ref('')
+const capturingSid = ref<string | null>(null)
 const autoRefresh = ref(true)
 const selectedSessionId = ref<string | null>(null)
 let timer: number | undefined
+
+function flash(msg: string) {
+  notice.value = msg
+  window.setTimeout(() => {
+    if (notice.value === msg) notice.value = ''
+  }, 4000)
+}
+
+async function triggerScreenshot(sessionId: string, teamCode: string) {
+  if (capturingSid.value) return
+  capturingSid.value = sessionId
+  error.value = ''
+  try {
+    await dashboardApi.requestScreenshot(sessionId)
+    flash(`已向 ${teamCode} 下发立即截图指令，约 3–5 秒后自动回传`)
+    window.setTimeout(() => {
+      void load()
+    }, 4500)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '下发截图指令失败'
+  } finally {
+    capturingSid.value = null
+  }
+}
 
 async function load() {
   if (!props.contestSlug) return
@@ -114,6 +140,13 @@ onBeforeUnmount(() => {
       >
         <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
         <span>{{ error }}</span>
+      </div>
+      <div
+        v-if="notice"
+        class="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300"
+      >
+        <Check class="mt-0.5 h-4 w-4 shrink-0" />
+        <span>{{ notice }}</span>
       </div>
 
       <!-- 简洁数字概览 -->
@@ -230,6 +263,13 @@ onBeforeUnmount(() => {
                       校验异常
                     </span>
                   </div>
+                  <p
+                    v-if="item.session.active_violations?.length"
+                    class="mt-1 max-w-[240px] truncate text-[11px] text-destructive"
+                    :title="item.session.active_violations.map((v) => `${v.process_name || ''}${v.title ? `（${v.title}）` : ''}`).join('；')"
+                  >
+                    当前可见：{{ item.session.active_violations.map((v) => `${v.process_name || ''}`).filter(Boolean).join('、') }}
+                  </p>
                 </template>
                 <span v-else class="text-muted-foreground">—</span>
               </td>
@@ -242,6 +282,16 @@ onBeforeUnmount(() => {
               </td>
               <td class="px-4 py-3 text-right">
                 <div v-if="item.session" class="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent disabled:opacity-50"
+                    :disabled="capturingSid === item.session.session_id"
+                    title="向该参赛机发送立即抓拍指令"
+                    @click="triggerScreenshot(item.session!.session_id, item.team_code)"
+                  >
+                    <Camera class="h-3.5 w-3.5" />
+                    {{ capturingSid === item.session.session_id ? '发送中' : '立即截图' }}
+                  </button>
                   <button
                     type="button"
                     class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent"

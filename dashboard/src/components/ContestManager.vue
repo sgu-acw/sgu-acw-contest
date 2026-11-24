@@ -22,6 +22,7 @@ const showCreate = ref(false)
 const createForm = ref({
   slug: '2026-spring-campus',
   title: '2026 韶关学院春季程序设计校赛',
+  contest_url: 'https://ac.nowcoder.com/acm/contest/vip-index',
   mode: 'assisted' as 'assisted' | 'standalone',
   fallback: 'pin' as 'pin' | 'open',
   api_base_url: window.location.origin,
@@ -65,6 +66,7 @@ async function createContest() {
     const created = await dashboardApi.createContest({
       slug: createForm.value.slug.trim(),
       title: createForm.value.title.trim(),
+      contest_url: createForm.value.contest_url.trim(),
       start_at: now.toISOString(),
       end_at: end.toISOString(),
       mode: createForm.value.mode,
@@ -203,6 +205,15 @@ async function importTeams() {
             required
           />
         </label>
+        <label class="space-y-1 text-xs sm:col-span-2">
+          <span class="font-medium text-foreground">牛客比赛入口链接（客户端内置浏览器打开的地址）</span>
+          <input
+            v-model="createForm.contest_url"
+            placeholder="例如 https://ac.nowcoder.com/acm/contest/123456"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs"
+            required
+          />
+        </label>
         <label class="space-y-1 text-xs">
           <span class="font-medium text-foreground">运行模式</span>
           <select v-model="createForm.mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-xs">
@@ -272,6 +283,9 @@ async function importTeams() {
             </div>
             <p class="mt-1 text-xs text-muted-foreground">
               队伍 {{ c.team_count }} 支 · 已绑定机位 {{ c.session_count }} 台 · 应急口令{{ c.has_unlock_pin ? '已设' : '未设' }}
+            </p>
+            <p v-if="c.contest_url" class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+              入口：{{ c.contest_url }}
             </p>
           </button>
 

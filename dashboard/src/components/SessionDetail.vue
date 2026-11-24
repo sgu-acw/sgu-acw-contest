@@ -8,16 +8,20 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const loading = ref(true)
 const error = ref('')
+const shotNotice = ref('')
+const requestingShot = ref(false)
 const detail = ref<SessionDetailData | null>(null)
 const shotUrls = ref<Record<string, string>>({})
+let pollTimer: number | undefined
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   error.value = ''
   try {
     const res = await dashboardApi.sessionDetail(props.sessionId)
     detail.value = res
     for (const s of res.screenshots.slice(0, 12)) {
+      if (shotUrls.value[s.screenshot_id]) continue
       dashboardApi
         .fetchScreenshotBlobUrl(s.screenshot_id)
         .then((url) => {
@@ -32,8 +36,41 @@ async function load() {
   }
 }
 
-onMounted(load)
+async function requestManualShot() {
+  if (requestingShot.value) return
+  requestingShot.value = true
+  error.value = ''
+  const beforeCount = detail.value?.screenshots.length ?? 0
+  try {
+    await dashboardApi.requestScreenshot(props.sessionId)
+    shotNotice.value = '已向参赛机发送抓拍指令，正在等待回传…'
+    let attempts = 0
+    window.clearInterval(pollTimer)
+    pollTimer = window.setInterval(async () => {
+      attempts += 1
+      await load(true)
+      const nowCount = detail.value?.screenshots.length ?? 0
+      if (nowCount > beforeCount) {
+        window.clearInterval(pollTimer)
+        shotNotice.value = '最新手动抓拍已回传'
+        window.setTimeout(() => {
+          if (shotNotice.value === '最新手动抓拍已回传') shotNotice.value = ''
+        }, 3000)
+      } else if (attempts >= 8) {
+        window.clearInterval(pollTimer)
+        shotNotice.value = '指令已排队；若客户端当前断网，恢复连线后会自动回传'
+      }
+    }, 2000)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '下发截图指令失败'
+  } finally {
+    requestingShot.value = false
+  }
+}
+
+onMounted(() => load(false))
 onBeforeUnmount(() => {
+  window.clearInterval(pollTimer)
   for (const url of Object.values(shotUrls.value)) {
     URL.revokeObjectURL(url)
   }
@@ -97,14 +134,44 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <!-- 当前可见受限窗口 -->
+          <div
+            v-if="Array.isArray(detail.session.active_violations) && detail.session.active_violations.length"
+            class="rounded-lg border border-destructive/35 bg-destructive/5 p-3.5 text-xs space-y-1.5"
+          >
+            <p class="font-semibold text-destructive">当前屏幕可见的受限窗口</p>
+            <ul class="list-disc space-y-0.5 pl-5 text-foreground">
+              <li
+                v-for="(v, i) in (detail.session.active_violations as Array<Record<string, unknown>>)"
+                :key="i"
+              >
+                {{ v.rule_label || v.rule_id }}：{{ v.process_name }}
+                <span v-if="v.title" class="text-muted-foreground">（{{ v.title }}）</span>
+              </li>
+            </ul>
+          </div>
+
           <!-- 静默截图 -->
           <div class="space-y-2">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <Camera class="h-3.5 w-3.5 text-muted-foreground" />
-              定时截图（{{ detail.screenshots.length }} 张）
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Camera class="h-3.5 w-3.5 text-muted-foreground" />
+                屏幕截图（{{ detail.screenshots.length }} 张）
+              </div>
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+                :disabled="requestingShot"
+                @click="requestManualShot"
+              >
+                <Loader2 v-if="requestingShot" class="h-3.5 w-3.5 animate-spin" />
+                <Camera v-else class="h-3.5 w-3.5" />
+                立即手动截图
+              </button>
             </div>
+            <p v-if="shotNotice" class="text-xs text-muted-foreground">{{ shotNotice }}</p>
             <div v-if="!detail.screenshots.length" class="rounded-md border border-border p-4 text-xs text-muted-foreground">
-              暂未收到截图
+              暂未收到截图，可点击右上角「立即手动截图」实时抓拍一张。
             </div>
             <div v-else class="grid gap-3 sm:grid-cols-3">
               <div
@@ -122,7 +189,15 @@ onBeforeUnmount(() => {
                   加载中…
                 </div>
                 <div class="border-t border-border/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                  <p class="font-mono text-foreground">{{ s.captured_at }}</p>
+                  <div class="flex items-center justify-between gap-1">
+                    <p class="truncate font-mono text-foreground">{{ s.captured_at }}</p>
+                    <span
+                      v-if="s.trigger === 'manual'"
+                      class="shrink-0 rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-medium text-foreground"
+                    >
+                      手动抓拍
+                    </span>
+                  </div>
                   <p class="truncate font-mono text-[10px]">{{ s.sha256.slice(0, 16) }}…</p>
                 </div>
               </div>

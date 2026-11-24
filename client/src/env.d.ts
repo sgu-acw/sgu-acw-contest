@@ -15,6 +15,25 @@ export interface PublicContestSummary {
   phase: 'running' | 'upcoming' | 'ended'
 }
 
+export interface ContestBrowserState {
+  attached: boolean
+  visible: boolean
+  url: string
+  title: string
+  canGoBack: boolean
+  canGoForward: boolean
+  loading: boolean
+  lastBlockedUrl: string
+  lastBlockedAt: string | null
+}
+
+export interface PrecheckResult {
+  platform: string
+  screen_permission: string
+  scan: WindowScanResult
+  has_blocking_violations: boolean
+}
+
 export interface SyncStatusSnapshot {
   mode: 'assisted' | 'standalone'
   server_connected: boolean
@@ -27,11 +46,16 @@ export interface SyncStatusSnapshot {
 
 export interface ClientRuntimeSnapshot {
   active: boolean
+  in_browser: boolean
   loaded_policy: PolicyBundle | null
   session: ReportSessionMeta | null
   client_mono_ms: number
   latest_scan: WindowScanResult | null
   sync: SyncStatusSnapshot | null
+  browser: ContestBrowserState
+  screen_permission: string
+  exit_count: number
+  total_violation_count: number
   chain_seq: number
   chain_head_hash: string
   screenshot_count: number
@@ -54,6 +78,8 @@ export interface ContestClientBridge {
   fetchPolicyOnline(apiBaseUrl: string, contestSlug: string): Promise<{ valid: boolean; envelope: SignedPolicyEnvelope }>
   importPolicyFile(): Promise<{ canceled: boolean; valid?: boolean; envelope?: SignedPolicyEnvelope }>
   checkResumableSession(contestId: string): Promise<ResumableSessionInfo | null>
+  runPrecheck(): Promise<PrecheckResult>
+  openScreenSettings(): Promise<{ ok: boolean }>
   bindAssistedOAuth(payload: {
     consentAcceptedAt: string
     resumeSessionId?: string
@@ -68,6 +94,9 @@ export interface ContestClientBridge {
     consentAcceptedAt: string
     emergencyPin?: string
   }): Promise<ClientRuntimeSnapshot>
+  enterContestBrowser(topOffset?: number): Promise<ClientRuntimeSnapshot>
+  setBrowserLayout(payload: { visible?: boolean; topOffset?: number }): Promise<{ ok: boolean }>
+  browserAction(action: 'back' | 'forward' | 'reload' | 'home'): Promise<{ ok: boolean }>
   verifyEmergencyPin(pin: string): Promise<{ valid: boolean }>
   exportReport(): Promise<{ canceled: boolean; path?: string; valid?: boolean }>
   requestSafeExit(pin?: string): Promise<{ ok: boolean }>

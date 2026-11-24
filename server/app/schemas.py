@@ -9,11 +9,25 @@ from pydantic import BaseModel, Field
 
 
 class ScreenshotPolicyIn(BaseModel):
-    enabled: bool = True
+    enabled: bool = False
     interval_sec: int = Field(default=180, ge=15, le=3600)
     jitter_sec: int = Field(default=30, ge=0, le=300)
     max_width: int = Field(default=1280, ge=320, le=3840)
     quality: int = Field(default=60, ge=10, le=100)
+
+
+class UrlAllowRuleIn(BaseModel):
+    host: str = Field(min_length=1, max_length=255)
+    path_prefixes: list[str] = Field(default_factory=lambda: ["/"])
+
+
+class BrowserPolicyIn(BaseModel):
+    contest_url: str = Field(
+        default="https://ac.nowcoder.com/acm/contest/vip-index", max_length=512
+    )
+    navigation_allowlist: list[UrlAllowRuleIn] | None = None
+    auth_allowlist: list[UrlAllowRuleIn] | None = None
+    resource_allowlist_hosts: list[str] | None = None
 
 
 class ForbiddenAppRuleIn(BaseModel):
@@ -32,6 +46,10 @@ class ContestCreate(BaseModel):
     mode: Literal["assisted", "standalone"] = "assisted"
     fallback: Literal["pin", "open"] = "pin"
     api_base_url: str = Field(default="http://127.0.0.1:8095", max_length=256)
+    contest_url: str = Field(
+        default="https://ac.nowcoder.com/acm/contest/vip-index", max_length=512
+    )
+    browser: BrowserPolicyIn | None = None
     heartbeat_interval_sec: int = Field(default=15, ge=5, le=300)
     window_scan_interval_sec: int = Field(default=5, ge=2, le=120)
     consent_version: str = Field(default="2026.1", max_length=32)
@@ -49,6 +67,8 @@ class ContestUpdate(BaseModel):
     mode: Literal["assisted", "standalone"] | None = None
     fallback: Literal["pin", "open"] | None = None
     api_base_url: str | None = Field(default=None, max_length=256)
+    contest_url: str | None = Field(default=None, max_length=512)
+    browser: BrowserPolicyIn | None = None
     heartbeat_interval_sec: int | None = Field(default=None, ge=5, le=300)
     window_scan_interval_sec: int | None = Field(default=None, ge=2, le=120)
     screenshot: ScreenshotPolicyIn | None = None
@@ -140,6 +160,8 @@ class ScreenshotUploadJsonRequest(BaseModel):
     captured_at: str = Field(min_length=1, max_length=64)
     sha256: str = Field(min_length=64, max_length=64)
     content_type: str = Field(default="image/jpeg", max_length=64)
+    trigger: Literal["scheduled", "manual"] = "scheduled"
+    command_id: str | None = Field(default=None, max_length=64)
     image_b64: str = Field(min_length=1)
 
 

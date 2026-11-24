@@ -2,8 +2,9 @@
  * 跨平台「仅可见窗口」检测器（Visible-Window-Only）。
  *
  * 原则：绝不扫描后台驻留/托盘/服务进程，避免微信后台进程、更新器等误报。
- * - Windows：Win32 EnumWindows + IsWindowVisible + DwmGetWindowAttribute(DWMWA_CLOAKED)
- * - macOS：CoreGraphics CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements)
+ * - Windows：Win32 EnumWindows + IsWindowVisible + DwmGetWindowAttribute(DWMWA_CLOAKED)（UTF-8 输出）
+ * - macOS：原生 JXA (osascript -l JavaScript) 调用 CoreGraphics CGWindowListCopyWindowInfo
+ *   （零 Xcode 依赖、单次扫描 ~90ms，仅取屏幕可见的 layer=0 顶层窗口并过滤系统合成层）
  * - Linux X11：_NET_CLIENT_LIST + _NET_WM_PID + _NET_WM_STATE（过滤 _NET_WM_STATE_HIDDEN）
  * - Linux Wayland：显式上报 detector_status = 'UNSUPPORTED'，绝不伪造正常绿灯。
  */
@@ -20,6 +21,7 @@ import type {
 const execFileAsync = promisify(execFile)
 
 const WINDOWS_PS_SCRIPT = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $code = @"
 using System;
 using System.Collections.Generic;
@@ -39,7 +41,7 @@ public class VisibleWindowEnumerator {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowTextLength(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -94,34 +96,35 @@ Add-Type -TypeDefinition $code -Language CSharp | Out-Null
 [VisibleWindowEnumerator]::ListVisible() | ConvertTo-Json -Compress
 `
 
-const MACOS_SWIFT_SCRIPT = `
-import CoreGraphics
-import Foundation
-
-let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-  print("[]")
-  exit(0)
+const MACOS_JXA_SCRIPT = `
+ObjC.import("CoreGraphics");
+ObjC.import("Foundation");
+const skipOwners = new Set([
+  "WindowManager",
+  "Window Server",
+  "Dock",
+  "Control Center",
+  "Notification Center",
+  "Spotlight",
+  "SystemUIServer"
+]);
+const opts = $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements;
+const cfArr = $.CGWindowListCopyWindowInfo(opts, $.kCGNullWindowID);
+const list = cfArr ? (ObjC.deepUnwrap(ObjC.castRefToObject(cfArr)) || []) : [];
+const rows = [];
+for (const info of list) {
+  if ((info.kCGWindowLayer || 0) !== 0) continue;
+  if ((info.kCGWindowAlpha || 0) <= 0) continue;
+  const b = info.kCGWindowBounds || {};
+  if ((b.Width || 0) <= 1 || (b.Height || 0) <= 1) continue;
+  const owner = String(info.kCGWindowOwnerName || "").trim();
+  const title = String(info.kCGWindowName || "").trim();
+  const pid = Number(info.kCGWindowOwnerPID || 0);
+  if (skipOwners.has(owner)) continue;
+  if (!owner && !title) continue;
+  rows.push({ pid, process_name: owner, title });
 }
-var rows: [[String: Any]] = []
-for info in list {
-  let layer = info[kCGWindowLayer as String] as? Int ?? 1
-  if layer != 0 { continue }
-  let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
-  if alpha <= 0 { continue }
-  if let bounds = info[kCGWindowBounds as String] as? [String: Any] {
-    let w = bounds["Width"] as? Double ?? 0
-    let h = bounds["Height"] as? Double ?? 0
-    if w <= 1 || h <= 1 { continue }
-  }
-  let pid = info[kCGWindowOwnerPID as String] as? Int ?? 0
-  let owner = info[kCGWindowOwnerName as String] as? String ?? ""
-  let title = info[kCGWindowName as String] as? String ?? ""
-  if owner.isEmpty && title.isEmpty { continue }
-  rows.append(["pid": pid, "process_name": owner, "title": title])
-}
-let data = try JSONSerialization.data(withJSONObject: rows, options: [])
-print(String(data: data, encoding: .utf8) ?? "[]")
+JSON.stringify(rows);
 `
 
 async function detectWindows(): Promise<{ windows: VisibleWindowInfo[]; detail: string }> {
@@ -148,10 +151,11 @@ async function detectWindows(): Promise<{ windows: VisibleWindowInfo[]; detail: 
 }
 
 async function detectMacOS(): Promise<{ windows: VisibleWindowInfo[]; detail: string }> {
-  const { stdout } = await execFileAsync('swift', ['-e', MACOS_SWIFT_SCRIPT], {
-    timeout: 8000,
-    maxBuffer: 2 * 1024 * 1024,
-  })
+  const { stdout } = await execFileAsync(
+    '/usr/bin/osascript',
+    ['-l', 'JavaScript', '-e', MACOS_JXA_SCRIPT],
+    { timeout: 5000, maxBuffer: 2 * 1024 * 1024 },
+  )
   const parsed = JSON.parse(stdout.trim() || '[]') as Array<{
     pid: number
     process_name: string
@@ -164,7 +168,7 @@ async function detectMacOS(): Promise<{ windows: VisibleWindowInfo[]; detail: st
       title: String(w.title || ''),
       platform: 'darwin',
     })),
-    detail: 'macOS CGWindowListCopyWindowInfo(onScreenOnly)',
+    detail: 'macOS CGWindowListCopyWindowInfo (JXA)',
   }
 }
 
@@ -213,18 +217,20 @@ async function detectLinuxX11(): Promise<{ windows: VisibleWindowInfo[]; detail:
 export function evaluateWindowRules(
   windows: VisibleWindowInfo[],
   rules: ForbiddenAppRule[],
+  excludePid: number = process.pid,
 ): WindowRuleMatch[] {
   const matches: WindowRuleMatch[] = []
   const seen = new Set<string>()
 
   for (const win of windows) {
+    if (excludePid > 0 && win.pid === excludePid) continue
     const procLower = win.process_name.toLowerCase()
     const titleLower = win.title.toLowerCase()
     for (const rule of rules) {
       const procHit = rule.process_patterns.some((p) => p && procLower.includes(p.toLowerCase()))
       const titleHit = rule.title_patterns.some((p) => p && titleLower.includes(p.toLowerCase()))
       if (!procHit && !titleHit) continue
-      const key = `${rule.id}|${win.pid}|${win.title}`
+      const key = `${rule.id}|${win.pid}|${win.process_name}|${win.title}`
       if (seen.has(key)) continue
       seen.add(key)
       matches.push({
@@ -277,13 +283,14 @@ export async function scanVisibleWindows(rules: ForbiddenAppRule[]): Promise<Win
       }
     }
 
-    const matches = evaluateWindowRules(result.windows, rules)
+    const filtered = result.windows.filter((w) => w.pid !== process.pid)
+    const matches = evaluateWindowRules(filtered, rules, process.pid)
     return {
       captured_at: capturedAt,
       detector_status: 'OK',
       detector_detail: result.detail,
-      visible_count: result.windows.length,
-      windows: result.windows,
+      visible_count: filtered.length,
+      windows: filtered,
       matches,
     }
   } catch (err) {

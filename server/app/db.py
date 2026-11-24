@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -46,7 +46,24 @@ def reset_engine() -> None:
 def init_db() -> None:
     from . import models  # noqa: F401
 
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    # 轻量列补齐：已有数据库平滑新增列
+    with engine.begin() as conn:
+        shot_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(screenshots)")).all()}
+        if shot_cols and "trigger" not in shot_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE screenshots ADD COLUMN trigger VARCHAR(24) NOT NULL DEFAULT 'scheduled'"
+                )
+            )
+        contest_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contests)")).all()}
+        if contest_cols and "browser_config_json" not in contest_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contests ADD COLUMN browser_config_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            )
 
 
 def get_session() -> Iterator[Session]:

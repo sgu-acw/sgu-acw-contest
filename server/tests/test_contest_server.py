@@ -366,6 +366,45 @@ def test_dual_presence_sync_screenshots_and_monitor_overview(client, proctor_hea
     assert img_resp.status_code == 200
     assert img_resp.content == fake_jpg
 
+    # 监考员手动触发立即截图 -> 客户端轮询取到指令 -> 抓拍并带 command_id 上传
+    req_shot = client.post(
+        f"/api/monitor/sessions/{sid}/request-screenshot", headers=proctor_headers
+    )
+    assert req_shot.status_code == 200, req_shot.text
+    cmd_id = req_shot.json()["command_id"]
+
+    polled = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert len(polled["commands"]) == 1
+    assert polled["commands"][0]["command_id"] == cmd_id
+    assert polled["commands"][0]["command_type"] == "CAPTURE_SCREENSHOT"
+
+    # 二次轮询不重复下发同一条指令
+    assert (
+        client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()["commands"]
+        == []
+    )
+
+    manual_shot = client.post(
+        f"/api/client/sessions/{sid}/screenshots",
+        headers=sess_headers,
+        json={
+            "screenshot_id": "shot-manual-001",
+            "captured_at": consent_at,
+            "sha256": sha256_hex(fake_jpg),
+            "content_type": "image/jpeg",
+            "trigger": "manual",
+            "command_id": cmd_id,
+            "image_b64": base64.b64encode(fake_jpg).decode("ascii"),
+        },
+    )
+    assert manual_shot.status_code == 201, manual_shot.text
+    assert manual_shot.json()["trigger"] == "manual"
+    detail2 = client.get(f"/api/monitor/sessions/{sid}", headers=proctor_headers).json()
+    assert any(
+        s["screenshot_id"] == "shot-manual-001" and s["trigger"] == "manual"
+        for s in detail2["screenshots"]
+    )
+
 
 def test_offline_report_upload_and_tamper_detection(client, proctor_headers):
     _create_sample_contest(client, proctor_headers, slug="2026-standalone", mode="standalone")

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
@@ -10,6 +11,79 @@ from sqlmodel import Field, SQLModel
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+DEFAULT_CONTEST_URL = "https://ac.nowcoder.com/acm/contest/vip-index"
+
+
+def build_default_browser_policy(contest_url: str = DEFAULT_CONTEST_URL) -> dict[str, object]:
+    """根据牛客比赛链接生成严格白名单策略（区分导航、登录认证与静态资源）。"""
+    clean_url = (contest_url or DEFAULT_CONTEST_URL).strip()
+    parsed = urlsplit(clean_url)
+    host = (parsed.hostname or "ac.nowcoder.com").lower()
+    path = parsed.path or "/acm/contest/"
+
+    # 若配置了具体场次 /acm/contest/<id>，仅放行该场次前缀与提交接口，拦截全站题解/讨论
+    ac_prefixes = ["/acm-heavy/", "/login", "/register"]
+    if host == "ac.nowcoder.com" and path.startswith("/acm/contest/"):
+        parts = [p for p in path.split("/") if p]
+        if len(parts) >= 3 and parts[2].isdigit():
+            ac_prefixes.insert(0, f"/acm/contest/{parts[2]}")
+            ac_prefixes.append("/acm/contest/profile/")
+        else:
+            ac_prefixes.insert(0, "/acm/contest/")
+    else:
+        ac_prefixes.insert(0, "/acm/contest/")
+
+    nav_rules: list[dict[str, object]] = [
+        {"host": "ac.nowcoder.com", "path_prefixes": ac_prefixes},
+        {
+            "host": "www.nowcoder.com",
+            "path_prefixes": ["/login", "/oauth", "/passport", "/nccommon"],
+        },
+    ]
+    if host not in {"ac.nowcoder.com", "www.nowcoder.com"}:
+        nav_rules.insert(
+            0, {"host": host, "path_prefixes": [path if path.startswith("/") else "/"]}
+        )
+
+    return {
+        "contest_url": clean_url,
+        "navigation_allowlist": nav_rules,
+        "auth_allowlist": [
+            {"host": "ac.nowcoder.com", "path_prefixes": ["/login", "/register", "/oauth"]},
+            {"host": "www.nowcoder.com", "path_prefixes": ["/login", "/oauth", "/passport"]},
+            {"host": "passport.nowcoder.com", "path_prefixes": ["/"]},
+            {
+                "host": "open.weixin.qq.com",
+                "path_prefixes": ["/connect/qrconnect", "/connect/oauth2"],
+            },
+            {"host": "graph.qq.com", "path_prefixes": ["/oauth2.0/"]},
+            {"host": "xui.ptlogin2.qq.com", "path_prefixes": ["/"]},
+            {"host": "ssl.ptlogin2.qq.com", "path_prefixes": ["/"]},
+        ],
+        "resource_allowlist_hosts": [
+            "ac.nowcoder.com",
+            "www.nowcoder.com",
+            "static.nowcoder.com",
+            "uploadfiles.nowcoder.com",
+            "images.nowcoder.com",
+            "cdn.nowcoder.com",
+            "passport.nowcoder.com",
+            "res.wx.qq.com",
+            "open.weixin.qq.com",
+            "graph.qq.com",
+            "xui.ptlogin2.qq.com",
+            "ssl.ptlogin2.qq.com",
+            "qzonestyle.gtimg.cn",
+            "captcha.gtimg.com",
+            "t.captcha.qq.com",
+            "cstaticdun.126.net",
+            "c.dun.163.com",
+            "acstatic-dun.126.net",
+            *([] if host in {"ac.nowcoder.com", "www.nowcoder.com"} else [host]),
+        ],
+    }
 
 
 DEFAULT_CONSENT_TEXT = (
@@ -23,26 +97,76 @@ DEFAULT_CONSENT_TEXT = (
 DEFAULT_FORBIDDEN_APPS: list[dict[str, object]] = [
     {
         "id": "ai-chat",
-        "label": "AI 对话与代码助手",
-        "process_patterns": ["chatgpt", "claude", "cursor", "windsurf", "trae", "doubao", "kimi"],
+        "label": "AI 对话与编程助手",
+        "process_patterns": [
+            "chatgpt",
+            "claude",
+            "cursor",
+            "windsurf",
+            "trae",
+            "t3 code",
+            "t3-code",
+            "codex",
+            "antigravity",
+            "opencode",
+            "aider",
+            "cline",
+            "doubao",
+            "kimi",
+            "deepseek",
+            "yuanbao",
+            "qwen",
+            "cherry studio",
+            "chatbox",
+            "lm studio",
+        ],
         "title_patterns": [
             "chatgpt",
             "claude",
             "deepseek",
             "kimi",
             "通义千问",
+            "qwen",
             "豆包",
             "文心一言",
+            "元宝",
             "gemini",
             "copilot",
+            "t3 code",
+            "cursor",
+            "codex",
+            "poe",
+            "perplexity",
+            "grok",
         ],
         "severity": "violation",
     },
     {
         "id": "im-chat",
-        "label": "即时通讯工具",
-        "process_patterns": ["qq", "wechat", "weixin", "tim", "telegram", "discord", "dingtalk"],
-        "title_patterns": ["微信", "qq", "telegram", "discord", "钉钉"],
+        "label": "即时通讯与协同软件",
+        "process_patterns": [
+            "qq",
+            "wechat",
+            "weixin",
+            "tim",
+            "telegram",
+            "discord",
+            "dingtalk",
+            "feishu",
+            "lark",
+            "slack",
+        ],
+        "title_patterns": [
+            "微信",
+            "weixin",
+            "qq",
+            "telegram",
+            "discord",
+            "钉钉",
+            "飞书",
+            "feishu",
+            "slack",
+        ],
         "severity": "warn",
     },
 ]
@@ -82,8 +206,9 @@ class Contest(SQLModel, table=True):
     consent_text: str = Field(default=DEFAULT_CONSENT_TEXT)
 
     screenshot_config_json: str = Field(
-        default='{"enabled":true,"interval_sec":180,"jitter_sec":30,"max_width":1280,"quality":60}'
+        default='{"enabled":false,"interval_sec":180,"jitter_sec":30,"max_width":1280,"quality":60}'
     )
+    browser_config_json: str = Field(default="{}")
     forbidden_apps_json: str = Field(default="[]")
     allowed_apps_json: str = Field(default="[]")
 
@@ -215,8 +340,26 @@ class ScreenshotRecord(SQLModel, table=True):
     sha256: str = Field(max_length=64)
     bytes_length: int
     content_type: str = Field(default="image/jpeg", max_length=64)
+    trigger: str = Field(default="scheduled", max_length=24)  # scheduled | manual
     storage_path: str = Field(max_length=512)
     uploaded_at: datetime = Field(default_factory=utcnow)
+
+
+class ClientCommand(SQLModel, table=True):
+    """监考后台下发给指定在线参赛机的远程指令（如手动立即截图，带 30 秒时效）。"""
+
+    __tablename__ = "client_commands"
+
+    id: int | None = Field(default=None, primary_key=True)
+    command_id: str = Field(unique=True, index=True, max_length=64)
+    session_id: str = Field(index=True, max_length=64)
+    command_type: str = Field(default="CAPTURE_SCREENSHOT", max_length=48)
+    requested_by: str = Field(default="", max_length=64)
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime = Field(default_factory=lambda: utcnow() + timedelta(seconds=30))
+    delivered_at: datetime | None = Field(default=None)
+    completed_at: datetime | None = Field(default=None)
+    result_screenshot_id: str | None = Field(default=None, max_length=64)
 
 
 class OfflineReportRecord(SQLModel, table=True):

@@ -36,6 +36,22 @@ export interface ForbiddenAppRule {
   severity: RuleSeverity
 }
 
+export interface UrlAllowRule {
+  host: string
+  path_prefixes: string[]
+}
+
+export interface BrowserPolicy {
+  /** 牛客比赛入口地址 */
+  contest_url: string
+  /** 顶层导航白名单（精确按 host + 路径前缀校验） */
+  navigation_allowlist: UrlAllowRule[]
+  /** 牛客登录及微信/QQ 扫码 OAuth 白名单 */
+  auth_allowlist: UrlAllowRule[]
+  /** 静态资源/验证码/接口域名白名单 */
+  resource_allowlist_hosts: string[]
+}
+
 export interface PolicyBundle {
   contest_id: string
   title: string
@@ -45,6 +61,7 @@ export interface PolicyBundle {
   window_scan_interval_sec: number
   consent_version: string
   consent_text: string
+  browser?: BrowserPolicy
   screenshot: ScreenshotPolicy
   server_policy: ServerPolicyConfig
   forbidden_apps: ForbiddenAppRule[]
@@ -95,11 +112,13 @@ export interface PresenceInterval {
 export type AuditEventType =
   | 'POLICY_LOADED'
   | 'CONSENT_ACCEPTED'
+  | 'PRECHECK_COMPLETED'
   | 'SESSION_STARTED'
   | 'SESSION_RESUMED'
   | 'PRESENCE_INTERVAL'
   | 'WINDOW_VIOLATION_ENTER'
   | 'WINDOW_VIOLATION_EXIT'
+  | 'BLOCKED_NAVIGATION'
   | 'DETECTOR_STATUS'
   | 'SCREENSHOT_CAPTURED'
   | 'FALLBACK_STANDALONE'

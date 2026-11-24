@@ -21,6 +21,7 @@ from ..models import (
     ContestSession,
     ProctorSession,
     Team,
+    build_default_browser_policy,
 )
 from ..schemas import ContestCreate, ContestUpdate, TeamImportRequest
 
@@ -30,6 +31,13 @@ router = APIRouter(prefix="/api/contests", tags=["contests"])
 def _iso_utc(dt: datetime) -> str:
     aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
     return aware.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _resolved_browser_policy(contest: Contest) -> dict[str, Any]:
+    raw = json.loads(contest.browser_config_json or "{}")
+    if isinstance(raw, dict) and raw.get("contest_url"):
+        return raw
+    return build_default_browser_policy()
 
 
 def build_signed_policy(contest: Contest) -> dict[str, Any]:
@@ -42,6 +50,7 @@ def build_signed_policy(contest: Contest) -> dict[str, Any]:
         "window_scan_interval_sec": contest.window_scan_interval_sec,
         "consent_version": contest.consent_version,
         "consent_text": contest.consent_text,
+        "browser": _resolved_browser_policy(contest),
         "screenshot": json.loads(contest.screenshot_config_json),
         "server_policy": {
             "mode": contest.mode,
@@ -66,6 +75,7 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
             .where(ContestSession.contest_id == contest.id)
         ).one()
     )
+    browser = _resolved_browser_policy(contest)
     return {
         "id": contest.id,
         "slug": contest.slug,
@@ -75,6 +85,8 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
         "mode": contest.mode,
         "fallback": contest.fallback,
         "api_base_url": contest.api_base_url,
+        "contest_url": browser.get("contest_url", ""),
+        "browser": browser,
         "heartbeat_interval_sec": contest.heartbeat_interval_sec,
         "window_scan_interval_sec": contest.window_scan_interval_sec,
         "consent_version": contest.consent_version,
@@ -151,6 +163,21 @@ def create_contest(
     )
     allowed = payload.allowed_apps if payload.allowed_apps is not None else DEFAULT_ALLOWED_APPS
 
+    browser_policy = build_default_browser_policy(
+        payload.browser.contest_url if payload.browser else payload.contest_url
+    )
+    if payload.browser:
+        if payload.browser.navigation_allowlist is not None:
+            browser_policy["navigation_allowlist"] = [
+                r.model_dump() for r in payload.browser.navigation_allowlist
+            ]
+        if payload.browser.auth_allowlist is not None:
+            browser_policy["auth_allowlist"] = [
+                r.model_dump() for r in payload.browser.auth_allowlist
+            ]
+        if payload.browser.resource_allowlist_hosts is not None:
+            browser_policy["resource_allowlist_hosts"] = payload.browser.resource_allowlist_hosts
+
     contest = Contest(
         slug=payload.slug,
         title=payload.title.strip(),
@@ -164,6 +191,7 @@ def create_contest(
         consent_version=payload.consent_version,
         consent_text=(payload.consent_text or DEFAULT_CONSENT_TEXT).strip(),
         screenshot_config_json=json.dumps(payload.screenshot.model_dump(), ensure_ascii=False),
+        browser_config_json=json.dumps(browser_policy, ensure_ascii=False),
         forbidden_apps_json=json.dumps(forbidden, ensure_ascii=False),
         allowed_apps_json=json.dumps(allowed, ensure_ascii=False),
         ed25519_public_pem=pub_pem,
@@ -198,6 +226,23 @@ def update_contest(
         contest.fallback = payload.fallback
     if payload.api_base_url is not None:
         contest.api_base_url = payload.api_base_url.strip().rstrip("/")
+    if payload.contest_url is not None or payload.browser is not None:
+        next_url = (
+            payload.browser.contest_url
+            if payload.browser is not None
+            else (payload.contest_url or _resolved_browser_policy(contest).get("contest_url", ""))
+        )
+        bp = build_default_browser_policy(str(next_url))
+        if payload.browser is not None:
+            if payload.browser.navigation_allowlist is not None:
+                bp["navigation_allowlist"] = [
+                    r.model_dump() for r in payload.browser.navigation_allowlist
+                ]
+            if payload.browser.auth_allowlist is not None:
+                bp["auth_allowlist"] = [r.model_dump() for r in payload.browser.auth_allowlist]
+            if payload.browser.resource_allowlist_hosts is not None:
+                bp["resource_allowlist_hosts"] = payload.browser.resource_allowlist_hosts
+        contest.browser_config_json = json.dumps(bp, ensure_ascii=False)
     if payload.heartbeat_interval_sec is not None:
         contest.heartbeat_interval_sec = payload.heartbeat_interval_sec
     if payload.window_scan_interval_sec is not None:

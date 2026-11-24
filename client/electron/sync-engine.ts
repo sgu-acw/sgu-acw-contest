@@ -15,6 +15,12 @@ import type {
 import type { LocalAuditStore } from './audit-store.js'
 import type { MonotonicPresenceTracker } from './presence.js'
 
+export interface RemoteClientCommand {
+  command_id: string
+  command_type: 'CAPTURE_SCREENSHOT' | string
+  created_at: string
+}
+
 export interface SyncStatusSnapshot {
   mode: ServerPolicyMode
   server_connected: boolean
@@ -66,8 +72,8 @@ export class ContestSyncEngine {
     detectorDetail: string
     visibleCount: number
     activeViolations: WindowRuleMatch[]
-  }): Promise<void> {
-    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return
+  }): Promise<RemoteClientCommand[]> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return []
 
     const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/heartbeat`
     try {
@@ -87,18 +93,71 @@ export class ContestSyncEngine {
       if (!resp.ok) {
         this.serverConnected = false
         this.lastError = `心跳返回 ${resp.status}`
-        return
+        return []
       }
-      const data = (await resp.json()) as { server_presence_ms?: number }
+      const data = (await resp.json()) as {
+        server_presence_ms?: number
+        pending_commands?: RemoteClientCommand[]
+      }
       this.serverConnected = true
       this.lastError = ''
       this.lastSyncAt = new Date().toISOString()
       if (typeof data.server_presence_ms === 'number') {
         this.serverPresenceMs = data.server_presence_ms
       }
+      return Array.isArray(data.pending_commands) ? data.pending_commands : []
     } catch (err) {
       this.serverConnected = false
       this.lastError = err instanceof Error ? err.message : '服务端不可达（已切换本地缓存）'
+      return []
+    }
+  }
+
+  async pollCommands(): Promise<RemoteClientCommand[]> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return []
+    const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/commands`
+    try {
+      const resp = await fetch(url, { headers: this.authHeaders() })
+      if (!resp.ok) return []
+      const data = (await resp.json()) as { commands?: RemoteClientCommand[] }
+      this.serverConnected = true
+      return Array.isArray(data.commands) ? data.commands : []
+    } catch {
+      return []
+    }
+  }
+
+  async uploadScreenshotNow(params: {
+    screenshotId: string
+    capturedAt: string
+    sha256: string
+    jpegBuffer: Buffer
+    trigger: 'scheduled' | 'manual'
+    commandId?: string
+  }): Promise<boolean> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return false
+    const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/screenshots`
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        body: JSON.stringify({
+          screenshot_id: params.screenshotId,
+          captured_at: params.capturedAt,
+          sha256: params.sha256,
+          content_type: 'image/jpeg',
+          trigger: params.trigger,
+          command_id: params.commandId,
+          image_b64: params.jpegBuffer.toString('base64'),
+        }),
+      })
+      if (resp.ok) {
+        this.auditStore.markScreenshotUploaded(params.screenshotId)
+        return true
+      }
+      return false
+    } catch {
+      return false
     }
   }
 
