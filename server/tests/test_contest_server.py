@@ -119,6 +119,12 @@ def test_health_and_workshop_oauth_exchange(client):
 
 def test_signed_policy_and_emergency_pin(client, proctor_headers):
     contest = _create_sample_contest(client, proctor_headers)
+    public_list = client.get("/api/contests/public").json()
+    assert len(public_list) == 1
+    assert public_list[0]["slug"] == contest["slug"]
+    assert public_list[0]["phase"] == "running"
+    assert "public_key_pem" not in public_list[0]
+
     envelope = client.get(f"/api/contests/{contest['slug']}/policy").json()
 
     ok, err = verify_policy_envelope(envelope, contest["public_key_pem"])

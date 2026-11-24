@@ -6,6 +6,15 @@ import type {
   WindowScanResult,
 } from '@sgu-acw/contest-protocol/browser'
 
+export interface PublicContestSummary {
+  slug: string
+  title: string
+  start_at: string
+  end_at: string
+  mode: 'assisted' | 'standalone'
+  phase: 'running' | 'upcoming' | 'ended'
+}
+
 export interface SyncStatusSnapshot {
   mode: 'assisted' | 'standalone'
   server_connected: boolean
@@ -40,6 +49,8 @@ export interface ResumableSessionInfo {
 }
 
 export interface ContestClientBridge {
+  platform: string
+  listPublicContests(apiBaseUrl: string): Promise<PublicContestSummary[]>
   fetchPolicyOnline(apiBaseUrl: string, contestSlug: string): Promise<{ valid: boolean; envelope: SignedPolicyEnvelope }>
   importPolicyFile(): Promise<{ canceled: boolean; valid?: boolean; envelope?: SignedPolicyEnvelope }>
   checkResumableSession(contestId: string): Promise<ResumableSessionInfo | null>

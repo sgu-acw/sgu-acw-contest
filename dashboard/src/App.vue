@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Activity, FileCheck2, KeyRound, LogOut, Settings, Shield } from 'lucide-vue-next'
+import { Activity, AlertCircle, FileCheck2, KeyRound, Loader2, LogOut, Moon, Settings, Sun } from 'lucide-vue-next'
 import { ApiError, dashboardApi, getToken, setToken, type ContestRecord, type ProctorInfo } from './api'
 import ContestManager from './components/ContestManager.vue'
 import LiveMonitor from './components/LiveMonitor.vue'
@@ -10,6 +10,7 @@ const proctor = ref<ProctorInfo | null>(null)
 const checking = ref(true)
 const loginError = ref('')
 const devPassword = ref('')
+const showLocalLogin = ref(false)
 const oauthMeta = ref<{
   workshop_public_url: string
   dashboard_client_id: string
@@ -21,6 +22,22 @@ const oauthMeta = ref<{
 const activeTab = ref<'monitor' | 'contests' | 'reports'>('monitor')
 const contests = ref<ContestRecord[]>([])
 const selectedSlug = ref('')
+
+// 与工作坊主站完全一致的浅色/深色主题切换
+const isDark = ref(false)
+function syncDarkFlag() {
+  const cls = document.documentElement.classList
+  if (cls.contains('dark')) isDark.value = true
+  else if (cls.contains('light')) isDark.value = false
+  else isDark.value = window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+function toggleTheme() {
+  const nextDark = !isDark.value
+  document.documentElement.classList.remove('light', 'dark')
+  document.documentElement.classList.add(nextDark ? 'dark' : 'light')
+  localStorage.setItem('contest_dash_theme', nextDark ? 'dark' : 'light')
+  isDark.value = nextDark
+}
 
 function randomPkceVerifier(): string {
   const bytes = new Uint8Array(48)
@@ -85,13 +102,18 @@ async function loadContests() {
 }
 
 onMounted(async () => {
+  const savedTheme = localStorage.getItem('contest_dash_theme')
+  if (savedTheme === 'light' || savedTheme === 'dark') {
+    document.documentElement.classList.add(savedTheme)
+  }
+  syncDarkFlag()
+
   try {
     oauthMeta.value = await dashboardApi.oauthConfig()
   } catch {
     oauthMeta.value = null
   }
 
-  // 处理工作坊 OAuth 回调
   const params = new URLSearchParams(window.location.search)
   const code = params.get('code')
   const state = params.get('state')
@@ -101,7 +123,7 @@ onMounted(async () => {
     sessionStorage.removeItem('contest_oauth_state')
     sessionStorage.removeItem('contest_oauth_verifier')
     if (savedState && state !== savedState) {
-      loginError.value = 'OAuth state 校验失败，请重试'
+      loginError.value = '登录状态校验失败，请重试'
     } else if (oauthMeta.value) {
       try {
         const res = await dashboardApi.oauthExchange(code, oauthMeta.value.dashboard_redirect_uri, verifier)
@@ -109,7 +131,7 @@ onMounted(async () => {
         proctor.value = res.proctor
         window.history.replaceState({}, '', '/')
       } catch (err) {
-        loginError.value = err instanceof ApiError ? err.message : '工作坊 OAuth 登录失败'
+        loginError.value = err instanceof ApiError ? err.message : '工作坊登录失败'
       }
     }
   }
@@ -130,124 +152,178 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-950 text-slate-100">
-    <!-- 顶部栏 -->
-    <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
-      <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-3">
-        <div class="flex items-center gap-2.5">
-          <Shield class="h-5 w-5 text-sky-400" />
-          <div>
-            <h1 class="text-sm font-semibold text-white">校赛竞赛环境监考系统</h1>
-            <p class="text-[11px] text-slate-400">SGU ACW Contest · 独立部署服务</p>
-          </div>
+  <div class="min-h-screen bg-background text-foreground">
+    <!-- 顶栏：与工作坊主站统一的纯色底 + 1px 细边框 -->
+    <header class="sticky top-0 z-30 border-b border-border/70 bg-background/90 backdrop-blur">
+      <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div class="flex items-center gap-2 text-sm font-semibold tracking-tight">
+          <a href="https://sgu-acw.zh314.xyz" class="text-muted-foreground transition-colors hover:text-foreground">
+            算法竞赛工作坊
+          </a>
+          <span class="text-border">/</span>
+          <span>校赛监考</span>
         </div>
 
-        <div v-if="proctor" class="flex flex-wrap items-center gap-3">
+        <div class="flex items-center gap-2">
           <select
-            v-if="contests.length"
+            v-if="proctor && contests.length"
             v-model="selectedSlug"
-            class="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+            aria-label="切换赛事"
+            class="h-8 max-w-[220px] truncate rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
           >
             <option v-for="c in contests" :key="c.slug" :value="c.slug">
-              {{ c.title }} ({{ c.mode }})
+              {{ c.title }}
             </option>
           </select>
 
-          <span class="text-xs text-slate-300">
-            {{ proctor.display_name }}
-            <span class="font-mono text-slate-500">({{ proctor.student_id }})</span>
-          </span>
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-            @click="logout"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            :title="isDark ? '切换浅色外观' : '切换深色外观'"
+            @click="toggleTheme"
           >
-            <LogOut class="h-3.5 w-3.5" />
-            退出
+            <Sun v-if="isDark" class="h-4 w-4" />
+            <Moon v-else class="h-4 w-4" />
           </button>
+
+          <template v-if="proctor">
+            <span class="hidden text-xs text-muted-foreground sm:inline">
+              {{ proctor.display_name }}
+            </span>
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              @click="logout"
+            >
+              <LogOut class="h-3.5 w-3.5" />
+              退出
+            </button>
+          </template>
         </div>
       </div>
     </header>
 
-    <main class="mx-auto max-w-7xl px-5 py-6">
-      <div v-if="checking" class="py-16 text-center text-sm text-slate-400">正在检查监考会话…</div>
+    <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <div v-if="checking" class="flex items-center justify-center gap-2 py-20 text-sm text-muted-foreground">
+        <Loader2 class="h-4 w-4 animate-spin" />
+        正在确认身份…
+      </div>
 
-      <!-- 未登录态 -->
-      <div v-else-if="!proctor" class="mx-auto max-w-md rounded-xl border border-slate-800 bg-slate-900/80 p-6 space-y-5">
+      <!-- 登录卡片：克制、居中、单焦点 -->
+      <div v-else-if="!proctor" class="mx-auto mt-10 max-w-sm rounded-lg border border-border bg-card p-6 shadow-sm space-y-5">
         <div class="space-y-1">
-          <h2 class="text-lg font-semibold text-white">监考员登录</h2>
-          <p class="text-xs text-slate-400">
-            推荐使用工作坊管理员 OAuth 一键登录；当工作坊离线时可使用本地应急监考口令进入。
+          <h1 class="text-lg font-semibold tracking-tight">监考工作台</h1>
+          <p class="text-xs leading-relaxed text-muted-foreground">
+            使用工作坊管理员账号登录，管理赛事配置、查看实时机位状态与核验赛后凭证。
           </p>
         </div>
 
-        <div v-if="loginError" class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-          {{ loginError }}
+        <div
+          v-if="loginError"
+          class="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
+          <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{{ loginError }}</span>
         </div>
 
         <button
           v-if="oauthMeta?.dashboard_client_id"
           type="button"
-          class="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-sky-500"
+          class="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
           @click="startWorkshopOAuth"
         >
           <KeyRound class="h-4 w-4" />
-          使用算法竞赛工作坊 OAuth 登录
+          使用工作坊管理员登录
         </button>
 
-        <form v-if="oauthMeta?.dev_login_enabled !== false" class="space-y-3 border-t border-slate-800 pt-4" @submit.prevent="submitDevLogin">
-          <label class="block space-y-1 text-xs">
-            <span class="text-slate-400">本地应急监考口令</span>
-            <input
-              v-model="devPassword"
-              type="password"
-              placeholder="输入服务端配置的应急口令"
-              class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-              required
-            />
-          </label>
+        <div v-if="oauthMeta?.dev_login_enabled !== false" class="border-t border-border/60 pt-4">
           <button
-            type="submit"
-            class="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-100 hover:bg-slate-700"
+            v-if="!showLocalLogin"
+            type="button"
+            class="w-full text-center text-xs text-muted-foreground hover:text-foreground"
+            @click="showLocalLogin = true"
           >
-            本地口令登录
+            工作坊不可用？使用本地应急口令登录
           </button>
-        </form>
+          <form v-else class="space-y-3" @submit.prevent="submitDevLogin">
+            <label class="block space-y-1 text-xs">
+              <span class="font-medium text-foreground">本地应急口令</span>
+              <input
+                v-model="devPassword"
+                type="password"
+                placeholder="输入服务器配置的应急口令"
+                class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                required
+              />
+            </label>
+            <button
+              type="submit"
+              class="inline-flex h-9 w-full items-center justify-center rounded-md border border-border bg-secondary px-4 text-xs font-medium text-secondary-foreground hover:bg-accent"
+            >
+              登录
+            </button>
+          </form>
+        </div>
       </div>
 
-      <!-- 已登录主界面 -->
+      <!-- 工作台主界面（镜像 AdminWorkspaceNav 风格） -->
       <div v-else class="space-y-6">
-        <nav class="flex flex-wrap gap-1.5 border-b border-slate-800 pb-3">
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors"
-            :class="activeTab === 'monitor' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'"
-            @click="activeTab = 'monitor'"
-          >
-            <Activity class="h-4 w-4" />
-            实时监考看板
-          </button>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors"
-            :class="activeTab === 'contests' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'"
-            @click="activeTab = 'contests'"
-          >
-            <Settings class="h-4 w-4" />
-            赛事与策略包
-          </button>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors"
-            :class="activeTab === 'reports' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'"
-            @click="activeTab = 'reports'"
-          >
-            <FileCheck2 class="h-4 w-4" />
-            离线报告验真
-          </button>
-        </nav>
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h1 class="text-xl font-semibold tracking-tight">监考工作台</h1>
+          </div>
 
-        <LiveMonitor v-if="activeTab === 'monitor'" :contest-slug="selectedSlug" />
+          <nav
+            class="inline-flex gap-0.5 rounded-lg border border-border/70 bg-muted/40 p-0.5"
+            aria-label="监考工作台分区"
+          >
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors"
+              :class="
+                activeTab === 'monitor'
+                  ? 'bg-card text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
+              "
+              @click="activeTab = 'monitor'"
+            >
+              <Activity class="h-4 w-4" />
+              实时监考
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors"
+              :class="
+                activeTab === 'contests'
+                  ? 'bg-card text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
+              "
+              @click="activeTab = 'contests'"
+            >
+              <Settings class="h-4 w-4" />
+              赛事与队伍
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors"
+              :class="
+                activeTab === 'reports'
+                  ? 'bg-card text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
+              "
+              @click="activeTab = 'reports'"
+            >
+              <FileCheck2 class="h-4 w-4" />
+              凭证核验
+            </button>
+          </nav>
+        </div>
+
+        <LiveMonitor
+          v-if="activeTab === 'monitor'"
+          :contest-slug="selectedSlug"
+          @go-contests="activeTab = 'contests'"
+        />
         <ContestManager
           v-else-if="activeTab === 'contests'"
           :contests="contests"

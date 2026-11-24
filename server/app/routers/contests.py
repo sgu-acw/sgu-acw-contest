@@ -89,6 +89,37 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
     }
 
 
+@router.get("/public")
+def list_public_contests(db: Session = Depends(get_session)) -> list[dict[str, Any]]:
+    """公开赛事列表：供参赛客户端启动时自动发现可选比赛，只返回标题、起止时间与状态。"""
+    now = datetime.now(UTC)
+    rows = list(db.exec(select(Contest).order_by(Contest.start_at.desc())).all())  # type: ignore[attr-defined]
+    items: list[dict[str, Any]] = []
+    for c in rows:
+        start = c.start_at if c.start_at.tzinfo is not None else c.start_at.replace(tzinfo=UTC)
+        end = c.end_at if c.end_at.tzinfo is not None else c.end_at.replace(tzinfo=UTC)
+        if now < start:
+            phase = "upcoming"
+        elif now <= end:
+            phase = "running"
+        else:
+            phase = "ended"
+        items.append(
+            {
+                "slug": c.slug,
+                "title": c.title,
+                "start_at": _iso_utc(start),
+                "end_at": _iso_utc(end),
+                "mode": c.mode,
+                "phase": phase,
+            }
+        )
+    # 正在进行的排最前，其次即将开始，已结束放后面
+    rank = {"running": 0, "upcoming": 1, "ended": 2}
+    items.sort(key=lambda item: (rank.get(item["phase"], 9), item["start_at"]))
+    return items
+
+
 @router.get("")
 def list_contests(
     _proctor: ProctorSession = Depends(require_proctor),

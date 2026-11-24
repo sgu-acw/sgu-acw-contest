@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BrowserWindow, app, dialog, ipcMain, powerMonitor } from 'electron'
+import { BrowserWindow, app, dialog, ipcMain, nativeTheme, powerMonitor } from 'electron'
 import {
   GENESIS_HASH,
   verifyPolicyEnvelope,
@@ -253,6 +253,28 @@ async function finalizeSessionAndExit(reason: string) {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('policy:list-public', async (_e, args: { apiBaseUrl: string }) => {
+    const base = args.apiBaseUrl.trim().replace(/\/+$/, '')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    try {
+      const resp = await fetch(`${base}/api/contests/public`, { signal: controller.signal })
+      if (!resp.ok) {
+        throw new Error(`无法获取比赛列表（HTTP ${resp.status}）`)
+      }
+      return (await resp.json()) as Array<{
+        slug: string
+        title: string
+        start_at: string
+        end_at: string
+        mode: 'assisted' | 'standalone'
+        phase: 'running' | 'upcoming' | 'ended'
+      }>
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+
   ipcMain.handle('policy:fetch-online', async (_e, args: { apiBaseUrl: string; contestSlug: string }) => {
     const base = args.apiBaseUrl.trim().replace(/\/+$/, '')
     const slug = args.contestSlug.trim()
@@ -560,12 +582,20 @@ function registerIpcHandlers() {
 }
 
 function createWindow() {
+  const isMac = process.platform === 'darwin'
   mainWindow = new BrowserWindow({
-    width: 920,
-    height: 700,
-    minWidth: 760,
-    minHeight: 580,
-    backgroundColor: '#020617',
+    width: 720,
+    height: 680,
+    minWidth: 560,
+    minHeight: 540,
+    title: '算法竞赛客户端',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111113' : '#ffffff',
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 16, y: 15 },
+        }
+      : {}),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,

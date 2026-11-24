@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { Download, Plus, ShieldCheck, Upload, Users } from 'lucide-vue-next'
+import { AlertCircle, Check, Download, Plus, RefreshCw, Upload, Users } from 'lucide-vue-next'
 import { ApiError, dashboardApi, type ContestRecord, type TeamRecord } from '../api'
 
 const props = defineProps<{
@@ -36,7 +36,7 @@ function flash(msg: string) {
   notice.value = msg
   window.setTimeout(() => {
     if (notice.value === msg) notice.value = ''
-  }, 3000)
+  }, 3200)
 }
 
 async function loadTeams() {
@@ -76,7 +76,7 @@ async function createContest() {
     showCreate.value = false
     emit('refresh')
     emit('select', created.slug)
-    flash(`已创建赛事「${created.title}」并生成 Ed25519 密钥对`)
+    flash(`已创建赛事「${created.title}」`)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '创建失败'
   }
@@ -88,7 +88,7 @@ async function toggleMode(contest: ContestRecord) {
   try {
     await dashboardApi.updateContest(contest.slug, { mode: next })
     emit('refresh')
-    flash(`已将「${contest.title}」切换为 ${next} 模式`)
+    flash(`已切换为${next === 'assisted' ? '在线监考模式' : '断网独立模式'}`)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '更新失败'
   }
@@ -105,9 +105,9 @@ async function downloadPolicy(slug: string) {
     a.download = `policy-${slug}.json`
     a.click()
     URL.revokeObjectURL(url)
-    flash(`已导出 Ed25519 签名策略包 policy-${slug}.json`)
+    flash(`已导出离线比赛文件 policy-${slug}.json`)
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : '导出策略包失败'
+    error.value = err instanceof ApiError ? err.message : '导出失败'
   }
 }
 
@@ -131,14 +131,14 @@ async function importTeams() {
     })
   }
   if (!parsed.length) {
-    error.value = '没有解析到有效的队伍行（格式：队号,队名,队长学号,队长姓名）'
+    error.value = '没有解析到有效队伍，请按「队号,队名,队长学号,队长姓名」逐行填写'
     return
   }
   try {
     const res = await dashboardApi.importTeams(props.selectedSlug, parsed)
     await loadTeams()
     emit('refresh')
-    flash(`导入完成：新增 ${res.created} 支，更新 ${res.updated} 支`)
+    flash(`已导入队伍：新增 ${res.created} 支，更新 ${res.updated} 支`)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '导入失败'
   }
@@ -147,163 +147,200 @@ async function importTeams() {
 
 <template>
   <div class="space-y-6">
-    <div v-if="error" class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
-      {{ error }}
+    <div
+      v-if="error"
+      class="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-sm text-destructive"
+    >
+      <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{{ error }}</span>
     </div>
-    <div v-if="notice" class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-300">
-      {{ notice }}
+    <div
+      v-if="notice"
+      class="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300"
+    >
+      <Check class="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{{ notice }}</span>
     </div>
 
-    <!-- 赛事列表与新建 -->
-    <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-      <div class="flex items-center justify-between gap-3">
+    <!-- 赛事列表 -->
+    <section class="rounded-lg border border-border bg-card">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-4">
         <div>
-          <h2 class="text-base font-semibold text-white">赛事与 Ed25519 策略包管理</h2>
-          <p class="text-xs text-slate-400">每个赛事自动拥有独立 Ed25519 签名密钥对，支持在线辅助（assisted）与全断网独立威慑（standalone）。</p>
+          <h2 class="text-sm font-semibold">赛事列表</h2>
+          <p class="mt-0.5 text-xs text-muted-foreground">
+            客户端打开后会自动列出以下赛事；也可导出签名离线文件用于断网考场。
+          </p>
         </div>
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
+          class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
           @click="showCreate = !showCreate"
         >
-          <Plus class="h-4 w-4" />
-          新建赛事
+          <Plus class="h-3.5 w-3.5" />
+          新建比赛
         </button>
       </div>
 
-      <form v-if="showCreate" class="grid gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-2" @submit.prevent="createContest">
+      <!-- 新建比赛表单 -->
+      <form
+        v-if="showCreate"
+        class="grid gap-3 border-b border-border/70 bg-muted/25 p-5 sm:grid-cols-2"
+        @submit.prevent="createContest"
+      >
         <label class="space-y-1 text-xs">
-          <span class="text-slate-400">赛事标识 (slug)</span>
-          <input v-model="createForm.slug" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white" required />
+          <span class="font-medium text-foreground">比赛名称</span>
+          <input
+            v-model="createForm.title"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            required
+          />
         </label>
         <label class="space-y-1 text-xs">
-          <span class="text-slate-400">赛事名称</span>
-          <input v-model="createForm.title" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" required />
+          <span class="font-medium text-foreground">比赛代码（英文/数字/短横线）</span>
+          <input
+            v-model="createForm.slug"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
+            required
+          />
         </label>
         <label class="space-y-1 text-xs">
-          <span class="text-slate-400">运行模式 (server_policy.mode)</span>
-          <select v-model="createForm.mode" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
-            <option value="assisted">assisted（在线心跳 + 断网缓存兜底）</option>
-            <option value="standalone">standalone（零网络独立威慑模式）</option>
+          <span class="font-medium text-foreground">运行模式</span>
+          <select v-model="createForm.mode" class="h-9 w-full rounded-md border border-input bg-background px-3 text-xs">
+            <option value="assisted">在线监考（断网自动本地缓存）</option>
+            <option value="standalone">纯离线单机（零网络环境）</option>
           </select>
         </label>
         <label class="space-y-1 text-xs">
-          <span class="text-slate-400">失联兜底策略 (fallback)</span>
-          <select v-model="createForm.fallback" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white">
-            <option value="pin">pin（需要现场监考应急 PIN 解锁）</option>
-            <option value="open">open（允许自动降级独立模式）</option>
+          <span class="font-medium text-foreground">断网兜底方式</span>
+          <select v-model="createForm.fallback" class="h-9 w-full rounded-md border border-input bg-background px-3 text-xs">
+            <option value="pin">需现场监考口令解锁离线模式</option>
+            <option value="open">允许选手直接转入离线模式</option>
           </select>
         </label>
         <label class="space-y-1 text-xs">
-          <span class="text-slate-400">应急解锁 PIN（仅存 scrypt 哈希）</span>
-          <input v-model="createForm.standalone_unlock_pin" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white" placeholder="至少 4 位" />
+          <span class="font-medium text-foreground">现场应急口令（PIN，仅存哈希）</span>
+          <input
+            v-model="createForm.standalone_unlock_pin"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
+            placeholder="至少 4 位"
+          />
         </label>
         <label class="space-y-1 text-xs">
-          <span class="text-slate-400">服务端地址 (api_base_url)</span>
-          <input v-model="createForm.api_base_url" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white" />
+          <span class="font-medium text-foreground">持续时长（小时）</span>
+          <input
+            v-model.number="createForm.hours"
+            type="number"
+            min="1"
+            max="48"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
+          />
         </label>
-        <div class="sm:col-span-2 flex gap-2">
-          <button type="submit" class="rounded-md bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500">
-            创建并生成密钥
+        <div class="flex gap-2 pt-1 sm:col-span-2">
+          <button
+            type="submit"
+            class="inline-flex h-9 items-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90"
+          >
+            创建比赛
           </button>
-          <button type="button" class="rounded-md border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800" @click="showCreate = false">
+          <button
+            type="button"
+            class="inline-flex h-9 items-center rounded-md border border-border bg-background px-4 text-xs font-medium text-muted-foreground hover:text-foreground"
+            @click="showCreate = false"
+          >
             取消
           </button>
         </div>
       </form>
 
-      <div v-if="!contests.length" class="py-6 text-center text-sm text-slate-400">
-        暂无赛事，请先点击右上角「新建赛事」。
+      <div v-if="!contests.length" class="px-5 py-10 text-center text-sm text-muted-foreground">
+        还没有比赛，点击右上角「新建比赛」开始配置。
       </div>
-      <div v-else class="divide-y divide-slate-800 rounded-lg border border-slate-800">
+      <div v-else class="divide-y divide-border/60">
         <div
           v-for="c in contests"
           :key="c.slug"
-          class="flex flex-wrap items-center gap-3 px-4 py-3 text-sm"
-          :class="selectedSlug === c.slug ? 'bg-sky-500/10' : 'hover:bg-slate-800/40'"
+          class="flex flex-wrap items-center gap-3 px-5 py-3.5 transition-colors"
+          :class="selectedSlug === c.slug ? 'bg-muted/40' : 'hover:bg-muted/20'"
         >
-          <button type="button" class="text-left flex-1 min-w-[200px]" @click="emit('select', c.slug)">
-            <div class="flex items-center gap-2">
-              <span class="font-semibold text-white">{{ c.title }}</span>
-              <span class="font-mono text-xs text-slate-400">{{ c.slug }}</span>
-              <span
-                class="rounded px-1.5 py-0.5 text-[10px] font-medium"
-                :class="c.mode === 'standalone' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'"
-              >
-                {{ c.mode }} / fallback:{{ c.fallback }}
+          <button type="button" class="min-w-[200px] flex-1 text-left" @click="emit('select', c.slug)">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-foreground">{{ c.title }}</span>
+              <span class="font-mono text-xs text-muted-foreground">{{ c.slug }}</span>
+              <span class="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {{ c.mode === 'standalone' ? '纯离线模式' : '在线监考' }}
               </span>
             </div>
-            <p class="mt-0.5 text-xs text-slate-400">
-              队伍 {{ c.team_count }} 支 · 已绑定机位 {{ c.session_count }} 台 · 应急 PIN：{{ c.has_unlock_pin ? '已设置' : '未设置' }}
+            <p class="mt-1 text-xs text-muted-foreground">
+              队伍 {{ c.team_count }} 支 · 已绑定机位 {{ c.session_count }} 台 · 应急口令{{ c.has_unlock_pin ? '已设' : '未设' }}
             </p>
           </button>
 
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
               @click="toggleMode(c)"
             >
-              <ShieldCheck class="h-3.5 w-3.5" />
-              切到 {{ c.mode === 'assisted' ? 'standalone' : 'assisted' }}
+              <RefreshCw class="h-3.5 w-3.5" />
+              {{ c.mode === 'assisted' ? '切离线模式' : '切在线模式' }}
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-slate-700"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent"
               @click="downloadPolicy(c.slug)"
             >
               <Download class="h-3.5 w-3.5" />
-              导出签名策略包
+              导出离线文件
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </section>
 
     <!-- 队伍与队长名单 -->
-    <div v-if="selectedSlug" class="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-      <div class="flex items-center gap-2">
-        <Users class="h-4 w-4 text-sky-400" />
-        <h3 class="text-sm font-semibold text-white">参赛队伍与队长名单（单队单机 · 仅队长可登录绑定）</h3>
+    <section v-if="selectedSlug" class="rounded-lg border border-border bg-card">
+      <div class="flex items-center gap-2 border-b border-border/70 px-5 py-3.5">
+        <Users class="h-4 w-4 text-muted-foreground" />
+        <h3 class="text-sm font-semibold">参赛队伍名单（仅队长账号可登录绑定本队机位）</h3>
       </div>
 
-      <div class="grid gap-4 lg:grid-cols-2">
+      <div class="grid gap-5 p-5 lg:grid-cols-2">
         <div class="space-y-2">
-          <label class="text-xs text-slate-400">批量导入（每行：队号,队名,队长学号,队长姓名）</label>
+          <label class="text-xs text-muted-foreground">批量导入（每行格式：队号,队名,队长学号,队长姓名）</label>
           <textarea
             v-model="bulkCsv"
             rows="5"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100"
+            class="w-full rounded-md border border-input bg-background p-3 font-mono text-xs text-foreground"
           />
           <button
             type="button"
-            class="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
             @click="importTeams"
           >
             <Upload class="h-3.5 w-3.5" />
-            导入 / 更新队伍
+            导入 / 更新名单
           </button>
         </div>
 
         <div class="space-y-2">
-          <p class="text-xs text-slate-400">当前已导入 {{ teams.length }} 支队伍</p>
-          <div v-if="loadingTeams" class="text-xs text-slate-500">加载中…</div>
-          <div v-else class="max-h-56 overflow-y-auto divide-y divide-slate-800 rounded-lg border border-slate-800">
-            <div v-for="t in teams" :key="t.id" class="flex items-center justify-between px-3 py-2 text-xs">
-              <div>
-                <span class="font-mono font-semibold text-sky-300">{{ t.team_code }}</span>
-                <span class="ml-2 text-white">{{ t.team_name }}</span>
+          <p class="text-xs text-muted-foreground">已登记 {{ teams.length }} 支队伍</p>
+          <div v-if="loadingTeams" class="text-xs text-muted-foreground">读取中…</div>
+          <div v-else class="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/80">
+            <div v-for="t in teams" :key="t.id" class="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+              <div class="min-w-0 truncate">
+                <span class="font-mono font-medium">{{ t.team_code }}</span>
+                <span class="ml-2 text-foreground">{{ t.team_name }}</span>
               </div>
-              <div class="text-slate-400">
-                队长：{{ t.captain_name }} <span class="font-mono">({{ t.captain_student_id }})</span>
+              <div class="shrink-0 text-muted-foreground">
+                {{ t.captain_name }} <span class="font-mono">({{ t.captain_student_id }})</span>
               </div>
             </div>
-            <div v-if="!teams.length" class="p-4 text-center text-xs text-slate-500">
+            <div v-if="!teams.length" class="p-4 text-center text-xs text-muted-foreground">
               暂未导入队伍
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>

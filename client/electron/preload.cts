@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  platform: process.platform,
+  listPublicContests: (apiBaseUrl: string) =>
+    ipcRenderer.invoke('policy:list-public', { apiBaseUrl }),
   fetchPolicyOnline: (apiBaseUrl: string, contestSlug: string) =>
     ipcRenderer.invoke('policy:fetch-online', { apiBaseUrl, contestSlug }),
   importPolicyFile: () => ipcRenderer.invoke('policy:import-file'),
