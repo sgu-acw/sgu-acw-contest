@@ -20,7 +20,7 @@ import type { ClientRuntimeSnapshot, ResumableSessionInfo } from './env'
 
 const bridge = window.contestClient
 
-const apiBaseUrl = ref('http://127.0.0.1:8095')
+const apiBaseUrl = ref('https://contest.zh314.xyz')
 const contestSlug = ref('2026-spring-campus')
 const busy = ref(false)
 const error = ref('')
