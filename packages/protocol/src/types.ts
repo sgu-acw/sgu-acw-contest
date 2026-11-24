@@ -1,0 +1,176 @@
+/**
+ * 校赛竞赛环境管理系统核心协议类型定义（v0.2.0）。
+ */
+
+export type ServerPolicyMode = 'assisted' | 'standalone'
+export type ServerFallbackMode = 'pin' | 'open'
+export type RuleSeverity = 'warn' | 'violation'
+export type DetectorStatus = 'OK' | 'UNSUPPORTED' | 'ERROR'
+
+export interface ScreenshotPolicy {
+  enabled: boolean
+  /** 截图基准周期（秒）。 */
+  interval_sec: number
+  /** 随机抖动范围（±秒），降低可预测性。 */
+  jitter_sec: number
+  max_width: number
+  quality: number
+}
+
+export interface ServerPolicyConfig {
+  mode: ServerPolicyMode
+  fallback: ServerFallbackMode
+  api_base_url: string
+  /**
+   * 应急 PIN 哈希（格式：scrypt$N$r$p$salt_hex$dk_hex）。
+   * 仅当 fallback === 'pin' 或 standalone 解锁退出时需要校验。
+   */
+  standalone_unlock_hash: string | null
+}
+
+export interface ForbiddenAppRule {
+  id: string
+  label: string
+  process_patterns: string[]
+  title_patterns: string[]
+  severity: RuleSeverity
+}
+
+export interface PolicyBundle {
+  contest_id: string
+  title: string
+  start_at: string
+  end_at: string
+  heartbeat_interval_sec: number
+  window_scan_interval_sec: number
+  consent_version: string
+  consent_text: string
+  screenshot: ScreenshotPolicy
+  server_policy: ServerPolicyConfig
+  forbidden_apps: ForbiddenAppRule[]
+  allowed_apps: string[]
+}
+
+export interface SignedPolicyEnvelope {
+  schema_version: '0.2.0'
+  policy: PolicyBundle
+  public_key_pem: string
+  signature_b64: string
+}
+
+export interface VisibleWindowInfo {
+  pid: number
+  process_name: string
+  title: string
+  platform: 'win32' | 'darwin' | 'linux' | string
+}
+
+export interface WindowRuleMatch {
+  rule_id: string
+  rule_label: string
+  severity: RuleSeverity
+  pid: number
+  process_name: string
+  title: string
+}
+
+export interface WindowScanResult {
+  captured_at: string
+  detector_status: DetectorStatus
+  detector_detail: string
+  visible_count: number
+  windows: VisibleWindowInfo[]
+  matches: WindowRuleMatch[]
+}
+
+export interface PresenceInterval {
+  interval_id: string
+  started_at: string
+  ended_at: string | null
+  /** 基于客户端单调时钟（hrtime）累计的毫秒数，不受修改系统时间影响。 */
+  mono_duration_ms: number
+  reason: 'active' | 'resumed' | 'suspended' | 'exited' | 'standalone'
+}
+
+export type AuditEventType =
+  | 'POLICY_LOADED'
+  | 'CONSENT_ACCEPTED'
+  | 'SESSION_STARTED'
+  | 'SESSION_RESUMED'
+  | 'PRESENCE_INTERVAL'
+  | 'WINDOW_VIOLATION_ENTER'
+  | 'WINDOW_VIOLATION_EXIT'
+  | 'DETECTOR_STATUS'
+  | 'SCREENSHOT_CAPTURED'
+  | 'FALLBACK_STANDALONE'
+  | 'EMERGENCY_PIN_VERIFIED'
+  | 'CLIENT_EXIT_REQUESTED'
+  | 'CLIENT_EXITED'
+  | 'REPORT_EXPORTED'
+
+export interface AuditEventPayload {
+  event_type: AuditEventType
+  occurred_at: string
+  mono_ms: number
+  detail: Record<string, unknown>
+}
+
+export interface AuditEntry {
+  seq: number
+  prev_hash: string
+  payload: AuditEventPayload
+  entry_hash: string
+}
+
+export interface ScreenshotManifestItem {
+  screenshot_id: string
+  captured_at: string
+  sha256: string
+  bytes_length: number
+  uploaded: boolean
+  local_filename: string | null
+}
+
+export interface ReportSessionMeta {
+  session_id: string
+  contest_id: string
+  mode: ServerPolicyMode
+  team_code: string
+  team_name: string
+  student_id: string
+  display_name: string
+  machine_id: string
+  platform: string
+  hostname: string
+  started_at: string
+  ended_at: string | null
+  consent_version: string
+  consent_accepted_at: string | null
+  detector_status: DetectorStatus
+}
+
+export interface ContestReport {
+  schema_version: '0.2.0'
+  exported_at: string
+  signed_policy: SignedPolicyEnvelope
+  session: ReportSessionMeta
+  presence_intervals: PresenceInterval[]
+  total_client_mono_ms: number
+  screenshots: ScreenshotManifestItem[]
+  entries: AuditEntry[]
+  head_hash: string
+}
+
+export interface ChainVerificationResult {
+  valid: boolean
+  entry_count: number
+  head_hash: string
+  errors: string[]
+}
+
+export const GENESIS_HASH = '0'.repeat(64)
+
+export function reportFilename(studentId: string): string {
+  const safe = studentId.trim().replace(/[^A-Za-z0-9_-]/g, '_') || 'unknown'
+  return `contest-report-${safe}.json`
+}

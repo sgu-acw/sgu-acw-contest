@@ -1,0 +1,299 @@
+/**
+ * 跨平台「仅可见窗口」检测器（Visible-Window-Only）。
+ *
+ * 原则：绝不扫描后台驻留/托盘/服务进程，避免微信后台进程、更新器等误报。
+ * - Windows：Win32 EnumWindows + IsWindowVisible + DwmGetWindowAttribute(DWMWA_CLOAKED)
+ * - macOS：CoreGraphics CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements)
+ * - Linux X11：_NET_CLIENT_LIST + _NET_WM_PID + _NET_WM_STATE（过滤 _NET_WM_STATE_HIDDEN）
+ * - Linux Wayland：显式上报 detector_status = 'UNSUPPORTED'，绝不伪造正常绿灯。
+ */
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
+import type {
+  ForbiddenAppRule,
+  VisibleWindowInfo,
+  WindowRuleMatch,
+  WindowScanResult,
+} from '@sgu-acw/contest-protocol'
+
+const execFileAsync = promisify(execFile)
+
+const WINDOWS_PS_SCRIPT = `
+$code = @"
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class VisibleWindowEnumerator {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    public static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    public class WinItem {
+        public int pid;
+        public string process_name;
+        public string title;
+    }
+
+    public static List<WinItem> ListVisible() {
+        var result = new List<WinItem>();
+        EnumWindows((hWnd, lParam) => {
+            if (!IsWindowVisible(hWnd)) return true;
+            int cloaked = 0;
+            if (DwmGetWindowAttribute(hWnd, 14, out cloaked, Marshal.SizeOf(typeof(int))) == 0 && cloaked != 0) {
+                return true;
+            }
+            RECT rect;
+            if (!GetWindowRect(hWnd, out rect) || (rect.Right - rect.Left) <= 1 || (rect.Bottom - rect.Top) <= 1) {
+                return true;
+            }
+            int len = GetWindowTextLength(hWnd);
+            if (len <= 0) return true;
+            var sb = new StringBuilder(len + 1);
+            GetWindowText(hWnd, sb, sb.Capacity);
+            string title = sb.ToString().Trim();
+            if (string.IsNullOrEmpty(title)) return true;
+
+            uint pid = 0;
+            GetWindowThreadProcessId(hWnd, out pid);
+            string procName = "";
+            try { procName = Process.GetProcessById((int)pid).ProcessName; } catch {}
+            result.Add(new WinItem { pid = (int)pid, process_name = procName, title = title });
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
+}
+"@
+Add-Type -TypeDefinition $code -Language CSharp | Out-Null
+[VisibleWindowEnumerator]::ListVisible() | ConvertTo-Json -Compress
+`
+
+const MACOS_SWIFT_SCRIPT = `
+import CoreGraphics
+import Foundation
+
+let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+  print("[]")
+  exit(0)
+}
+var rows: [[String: Any]] = []
+for info in list {
+  let layer = info[kCGWindowLayer as String] as? Int ?? 1
+  if layer != 0 { continue }
+  let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
+  if alpha <= 0 { continue }
+  if let bounds = info[kCGWindowBounds as String] as? [String: Any] {
+    let w = bounds["Width"] as? Double ?? 0
+    let h = bounds["Height"] as? Double ?? 0
+    if w <= 1 || h <= 1 { continue }
+  }
+  let pid = info[kCGWindowOwnerPID as String] as? Int ?? 0
+  let owner = info[kCGWindowOwnerName as String] as? String ?? ""
+  let title = info[kCGWindowName as String] as? String ?? ""
+  if owner.isEmpty && title.isEmpty { continue }
+  rows.append(["pid": pid, "process_name": owner, "title": title])
+}
+let data = try JSONSerialization.data(withJSONObject: rows, options: [])
+print(String(data: data, encoding: .utf8) ?? "[]")
+`
+
+async function detectWindows(): Promise<{ windows: VisibleWindowInfo[]; detail: string }> {
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PS_SCRIPT],
+    { timeout: 6000, maxBuffer: 2 * 1024 * 1024 },
+  )
+  const trimmed = stdout.trim()
+  if (!trimmed) return { windows: [], detail: 'Win32 EnumWindows + DWMWA_CLOAKED' }
+  const parsed = JSON.parse(trimmed) as
+    | { pid: number; process_name: string; title: string }
+    | Array<{ pid: number; process_name: string; title: string }>
+  const arr = Array.isArray(parsed) ? parsed : [parsed]
+  return {
+    windows: arr.map((w) => ({
+      pid: Number(w.pid || 0),
+      process_name: String(w.process_name || ''),
+      title: String(w.title || ''),
+      platform: 'win32',
+    })),
+    detail: 'Win32 EnumWindows + IsWindowVisible + DWMWA_CLOAKED',
+  }
+}
+
+async function detectMacOS(): Promise<{ windows: VisibleWindowInfo[]; detail: string }> {
+  const { stdout } = await execFileAsync('swift', ['-e', MACOS_SWIFT_SCRIPT], {
+    timeout: 8000,
+    maxBuffer: 2 * 1024 * 1024,
+  })
+  const parsed = JSON.parse(stdout.trim() || '[]') as Array<{
+    pid: number
+    process_name: string
+    title: string
+  }>
+  return {
+    windows: parsed.map((w) => ({
+      pid: Number(w.pid || 0),
+      process_name: String(w.process_name || ''),
+      title: String(w.title || ''),
+      platform: 'darwin',
+    })),
+    detail: 'macOS CGWindowListCopyWindowInfo(onScreenOnly)',
+  }
+}
+
+async function detectLinuxX11(): Promise<{ windows: VisibleWindowInfo[]; detail: string }> {
+  const { stdout } = await execFileAsync('xprop', ['-root', '_NET_CLIENT_LIST'], { timeout: 4000 })
+  const match = stdout.match(/window id #\s*(.+)$/i)
+  if (!match) return { windows: [], detail: 'Linux X11 _NET_CLIENT_LIST' }
+  const ids = match[1]
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^0x[0-9a-fA-F]+$/.test(s))
+
+  const windows: VisibleWindowInfo[] = []
+  for (const wid of ids.slice(0, 80)) {
+    try {
+      const { stdout: props } = await execFileAsync(
+        'xprop',
+        ['-id', wid, '_NET_WM_PID', '_NET_WM_NAME', 'WM_NAME', '_NET_WM_STATE'],
+        { timeout: 1500 },
+      )
+      if (props.includes('_NET_WM_STATE_HIDDEN')) continue
+      const pidMatch = props.match(/_NET_WM_PID\(CARDINAL\)\s*=\s*(\d+)/)
+      const pid = pidMatch ? Number(pidMatch[1]) : 0
+      const nameMatch =
+        props.match(/_NET_WM_NAME\([^)]+\)\s*=\s*"([^"]*)"/) ||
+        props.match(/WM_NAME\([^)]+\)\s*=\s*"([^"]*)"/)
+      const title = nameMatch ? nameMatch[1].trim() : ''
+      let procName = ''
+      if (pid > 0) {
+        try {
+          procName = (await readFile(`/proc/${pid}/comm`, 'utf8')).trim()
+        } catch {
+          procName = ''
+        }
+      }
+      if (procName || title) {
+        windows.push({ pid, process_name: procName, title, platform: 'linux' })
+      }
+    } catch {
+      // 跳过扫描瞬间已关闭的窗口
+    }
+  }
+  return { windows, detail: 'Linux X11 _NET_CLIENT_LIST + _NET_WM_PID' }
+}
+
+export function evaluateWindowRules(
+  windows: VisibleWindowInfo[],
+  rules: ForbiddenAppRule[],
+): WindowRuleMatch[] {
+  const matches: WindowRuleMatch[] = []
+  const seen = new Set<string>()
+
+  for (const win of windows) {
+    const procLower = win.process_name.toLowerCase()
+    const titleLower = win.title.toLowerCase()
+    for (const rule of rules) {
+      const procHit = rule.process_patterns.some((p) => p && procLower.includes(p.toLowerCase()))
+      const titleHit = rule.title_patterns.some((p) => p && titleLower.includes(p.toLowerCase()))
+      if (!procHit && !titleHit) continue
+      const key = `${rule.id}|${win.pid}|${win.title}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      matches.push({
+        rule_id: rule.id,
+        rule_label: rule.label,
+        severity: rule.severity,
+        pid: win.pid,
+        process_name: win.process_name,
+        title: win.title,
+      })
+    }
+  }
+  return matches
+}
+
+export async function scanVisibleWindows(rules: ForbiddenAppRule[]): Promise<WindowScanResult> {
+  const capturedAt = new Date().toISOString()
+
+  if (process.platform === 'linux') {
+    const isWayland =
+      process.env.XDG_SESSION_TYPE?.toLowerCase() === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)
+    if (isWayland) {
+      return {
+        captured_at: capturedAt,
+        detector_status: 'UNSUPPORTED',
+        detector_detail: 'Wayland 会话隔离窗口列表，无法枚举其他应用可见窗口（已诚实上报 UNSUPPORTED）',
+        visible_count: 0,
+        windows: [],
+        matches: [],
+      }
+    }
+  }
+
+  try {
+    let result: { windows: VisibleWindowInfo[]; detail: string }
+    if (process.platform === 'win32') {
+      result = await detectWindows()
+    } else if (process.platform === 'darwin') {
+      result = await detectMacOS()
+    } else if (process.platform === 'linux') {
+      result = await detectLinuxX11()
+    } else {
+      return {
+        captured_at: capturedAt,
+        detector_status: 'UNSUPPORTED',
+        detector_detail: `不支持的操作系统平台：${process.platform}`,
+        visible_count: 0,
+        windows: [],
+        matches: [],
+      }
+    }
+
+    const matches = evaluateWindowRules(result.windows, rules)
+    return {
+      captured_at: capturedAt,
+      detector_status: 'OK',
+      detector_detail: result.detail,
+      visible_count: result.windows.length,
+      windows: result.windows,
+      matches,
+    }
+  } catch (err) {
+    return {
+      captured_at: capturedAt,
+      detector_status: 'ERROR',
+      detector_detail: err instanceof Error ? err.message : String(err),
+      visible_count: 0,
+      windows: [],
+      matches: [],
+    }
+  }
+}

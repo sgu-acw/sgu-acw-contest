@@ -1,0 +1,434 @@
+"""校赛竞赛环境管理系统服务端核心测试。"""
+
+from __future__ import annotations
+
+import base64
+from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock, patch
+
+from app.crypto import (
+    GENESIS_HASH,
+    compute_entry_hash,
+    sha256_hex,
+    verify_policy_envelope,
+    verify_unlock_pin,
+)
+
+
+def _create_sample_contest(client, proctor_headers, *, slug="2026-spring", mode="assisted"):
+    now = datetime.now(UTC)
+    resp = client.post(
+        "/api/contests",
+        headers=proctor_headers,
+        json={
+            "slug": slug,
+            "title": "2026 韶关学院春季校赛",
+            "start_at": (now - timedelta(minutes=10)).isoformat(),
+            "end_at": (now + timedelta(hours=5)).isoformat(),
+            "mode": mode,
+            "fallback": "pin",
+            "api_base_url": "http://127.0.0.1:8095",
+            "heartbeat_interval_sec": 15,
+            "standalone_unlock_pin": "654321",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _import_sample_team(client, proctor_headers, slug="2026-spring"):
+    resp = client.post(
+        f"/api/contests/{slug}/teams/import",
+        headers=proctor_headers,
+        json={
+            "teams": [
+                {
+                    "team_code": "T01",
+                    "team_name": "韶关一队",
+                    "captain_student_id": "24125023005",
+                    "captain_name": "张三",
+                    "members": [
+                        {"student_id": "24125023005", "display_name": "张三"},
+                        {"student_id": "24125023006", "display_name": "李四"},
+                    ],
+                }
+            ]
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _build_chain(events: list[dict]) -> list[dict]:
+    entries = []
+    prev = GENESIS_HASH
+    for idx, payload in enumerate(events, start=1):
+        eh = compute_entry_hash(prev, idx, payload)
+        entries.append({"seq": idx, "prev_hash": prev, "payload": payload, "entry_hash": eh})
+        prev = eh
+    return entries
+
+
+def test_health_and_workshop_oauth_exchange(client):
+    assert client.get("/api/healthz").json()["ok"] is True
+
+    # 非管理员通过工作坊 OAuth 换监考看板会话 -> 403
+    non_admin_resp = MagicMock(status_code=200)
+    non_admin_resp.json.return_value = {
+        "access_token": "tok",
+        "user": {
+            "student_id": "25125023001",
+            "display_name": "队员",
+            "role": "member",
+            "is_admin": False,
+        },
+    }
+    with patch("app.oauth_client.httpx.post", return_value=non_admin_resp):
+        r = client.post(
+            "/api/auth/oauth/exchange",
+            json={"code": "abc", "redirect_uri": "http://127.0.0.1:5174/oauth/callback"},
+        )
+        assert r.status_code == 403
+
+    # 工作坊管理员换监考看板会话 -> 200
+    admin_resp = MagicMock(status_code=200)
+    admin_resp.json.return_value = {
+        "access_token": "tok",
+        "user": {
+            "student_id": "24125023005",
+            "display_name": "管理员",
+            "role": "root",
+            "is_admin": True,
+        },
+    }
+    with patch("app.oauth_client.httpx.post", return_value=admin_resp):
+        r = client.post(
+            "/api/auth/oauth/exchange",
+            json={
+                "code": "xyz",
+                "redirect_uri": "http://127.0.0.1:5174/oauth/callback",
+                "code_verifier": "v" * 48,
+            },
+        )
+        assert r.status_code == 200, r.text
+        token = r.json()["access_token"]
+        me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert me.status_code == 200
+        assert me.json()["student_id"] == "24125023005"
+
+
+def test_signed_policy_and_emergency_pin(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    envelope = client.get(f"/api/contests/{contest['slug']}/policy").json()
+
+    ok, err = verify_policy_envelope(envelope, contest["public_key_pem"])
+    assert ok is True and err is None
+
+    unlock_hash = envelope["policy"]["server_policy"]["standalone_unlock_hash"]
+    assert verify_unlock_pin("654321", unlock_hash) is True
+    assert verify_unlock_pin("000000", unlock_hash) is False
+
+    # 篡改策略任一字段即验签失败
+    tampered = dict(envelope)
+    tampered["policy"] = dict(envelope["policy"], mode="standalone")
+    ok2, _ = verify_policy_envelope(tampered, contest["public_key_pem"])
+    assert ok2 is False
+
+
+def test_captain_only_single_machine_bind_and_resume_same_session(client, proctor_headers):
+    _create_sample_contest(client, proctor_headers)
+    _import_sample_team(client, proctor_headers)
+    consent_at = datetime.now(UTC).isoformat()
+
+    # 非队长成员尝试绑定 -> 403
+    non_captain = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "pc-member",
+            "platform": "win32",
+            "hostname": "LAB-02",
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023006",
+            "dev_display_name": "李四",
+        },
+    )
+    assert non_captain.status_code == 403
+
+    # 队长在主机 A 绑定 -> 200
+    bind1 = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "pc-captain-a",
+            "platform": "win32",
+            "hostname": "LAB-01",
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert bind1.status_code == 200, bind1.text
+    b1 = bind1.json()
+    assert b1["resumed"] is False
+    session_id = b1["session_id"]
+
+    # 同一队伍在另一台机器 B 尝试绑定 -> 409
+    second_pc = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "pc-captain-b",
+            "platform": "darwin",
+            "hostname": "MAC-02",
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert second_pc.status_code == 409
+
+    # 队长在同一主机 A 携带原 session_id 重登 -> 200 且复用同一 session_id
+    resumed = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "pc-captain-a",
+            "platform": "win32",
+            "hostname": "LAB-01",
+            "resume_session_id": session_id,
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["resumed"] is True
+    assert resumed.json()["session_id"] == session_id
+
+    # 监考释放故障设备后，允许队长换到主机 B 且仍复用同一 session_id
+    rel = client.post(
+        f"/api/monitor/sessions/{session_id}/release-machine", headers=proctor_headers
+    )
+    assert rel.status_code == 200
+    moved = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "pc-captain-b",
+            "platform": "darwin",
+            "hostname": "MAC-02",
+            "resume_session_id": session_id,
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert moved.status_code == 200
+    assert moved.json()["session_id"] == session_id
+
+
+def test_dual_presence_sync_screenshots_and_monitor_overview(client, proctor_headers):
+    _create_sample_contest(client, proctor_headers)
+    _import_sample_team(client, proctor_headers)
+    consent_at = datetime.now(UTC).isoformat()
+
+    bind = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "pc-01",
+            "platform": "linux",
+            "hostname": "UBUNTU-01",
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    ).json()
+    sid = bind["session_id"]
+    sess_headers = {"Authorization": f"Bearer {bind['session_token']}"}
+
+    entries = _build_chain(
+        [
+            {
+                "event_type": "CONSENT_ACCEPTED",
+                "occurred_at": consent_at,
+                "mono_ms": 1000,
+                "detail": {"consent_version": "2026.1"},
+            },
+            {
+                "event_type": "WINDOW_VIOLATION_ENTER",
+                "occurred_at": consent_at,
+                "mono_ms": 15000,
+                "detail": {"rule_id": "ai-chat", "severity": "violation", "title": "DeepSeek"},
+            },
+            {
+                "event_type": "DETECTOR_STATUS",
+                "occurred_at": consent_at,
+                "mono_ms": 20000,
+                "detail": {"detector_status": "UNSUPPORTED", "detector_detail": "Wayland session"},
+            },
+        ]
+    )
+
+    sync_resp = client.post(
+        f"/api/client/sessions/{sid}/sync",
+        headers=sess_headers,
+        json={
+            "entries": entries,
+            "presence_intervals": [
+                {
+                    "interval_id": "iv-1",
+                    "started_at": consent_at,
+                    "ended_at": consent_at,
+                    "mono_duration_ms": 60_000,
+                    "reason": "active",
+                }
+            ],
+        },
+    )
+    assert sync_resp.status_code == 200, sync_resp.text
+    assert sync_resp.json()["accepted_events"] == 3
+    assert sync_resp.json()["chain_tampered"] is False
+
+    hb = client.post(
+        f"/api/client/sessions/{sid}/heartbeat",
+        headers=sess_headers,
+        json={
+            "client_mono_ms": 65_000,
+            "detector_status": "UNSUPPORTED",
+            "detector_detail": "Wayland session",
+            "visible_count": 0,
+            "active_violations": [{"rule_id": "ai-chat", "title": "DeepSeek"}],
+            "chain_head_hash": entries[-1]["entry_hash"],
+            "chain_seq": 3,
+        },
+    )
+    assert hb.status_code == 200, hb.text
+
+    # 静默截图上传与 SHA-256 校验
+    fake_jpg = b"\xff\xd8\xff\xe0FAKE-JPEG-BYTES"
+    bad_shot = client.post(
+        f"/api/client/sessions/{sid}/screenshots",
+        headers=sess_headers,
+        json={
+            "screenshot_id": "shot-bad",
+            "captured_at": consent_at,
+            "sha256": "f" * 64,
+            "content_type": "image/jpeg",
+            "image_b64": base64.b64encode(fake_jpg).decode("ascii"),
+        },
+    )
+    assert bad_shot.status_code == 400
+
+    good_shot = client.post(
+        f"/api/client/sessions/{sid}/screenshots",
+        headers=sess_headers,
+        json={
+            "screenshot_id": "shot-001",
+            "captured_at": consent_at,
+            "sha256": sha256_hex(fake_jpg),
+            "content_type": "image/jpeg",
+            "image_b64": base64.b64encode(fake_jpg).decode("ascii"),
+        },
+    )
+    assert good_shot.status_code == 201, good_shot.text
+
+    # 看板总览与单机详情
+    overview = client.get(
+        "/api/monitor/contests/2026-spring/overview", headers=proctor_headers
+    ).json()
+    assert overview["summary"]["online"] == 1
+    assert overview["summary"]["with_violations"] == 1
+    row = overview["items"][0]["session"]
+    assert row["client_mono_ms"] == 65_000
+    assert row["violation_count"] == 1
+    assert row["detector_status"] == "UNSUPPORTED"
+    assert row["screenshot_count"] == 1
+
+    detail = client.get(f"/api/monitor/sessions/{sid}", headers=proctor_headers).json()
+    assert len(detail["events"]) == 3
+    assert len(detail["screenshots"]) == 1
+
+    img_resp = client.get("/api/monitor/screenshots/shot-001", headers=proctor_headers)
+    assert img_resp.status_code == 200
+    assert img_resp.content == fake_jpg
+
+
+def test_offline_report_upload_and_tamper_detection(client, proctor_headers):
+    _create_sample_contest(client, proctor_headers, slug="2026-standalone", mode="standalone")
+    signed_policy = client.get("/api/contests/2026-standalone/policy").json()
+
+    entries = _build_chain(
+        [
+            {
+                "event_type": "POLICY_LOADED",
+                "occurred_at": "2026-05-10T01:00:00Z",
+                "mono_ms": 100,
+                "detail": {"mode": "standalone"},
+            },
+            {
+                "event_type": "WINDOW_VIOLATION_ENTER",
+                "occurred_at": "2026-05-10T01:10:00Z",
+                "mono_ms": 600_100,
+                "detail": {"rule_id": "ai-chat", "title": "ChatGPT"},
+            },
+        ]
+    )
+
+    report = {
+        "schema_version": "0.2.0",
+        "exported_at": "2026-05-10T06:00:00Z",
+        "signed_policy": signed_policy,
+        "session": {
+            "session_id": "standalone-sess-1",
+            "contest_id": "2026-standalone",
+            "mode": "standalone",
+            "team_code": "T08",
+            "team_name": "离线测试队",
+            "student_id": "24125023009",
+            "display_name": "王五",
+            "machine_id": "offline-pc",
+            "platform": "win32",
+            "hostname": "PC-08",
+            "started_at": "2026-05-10T01:00:00Z",
+            "ended_at": "2026-05-10T06:00:00Z",
+            "consent_version": "2026.1",
+            "consent_accepted_at": "2026-05-10T00:59:55Z",
+            "detector_status": "OK",
+        },
+        "presence_intervals": [],
+        "total_client_mono_ms": 18_000_000,
+        "screenshots": [],
+        "entries": entries,
+        "head_hash": entries[-1]["entry_hash"],
+    }
+
+    ok_res = client.post("/api/client/reports/upload", json={"report": report}).json()
+    assert ok_res["valid"] is True
+    assert ok_res["policy_valid"] is True
+    assert ok_res["matched_registered_contest"] is True
+    assert ok_res["violation_count"] == 1
+
+    # 篡改审计日志中某条记录（试图删掉违规记录）
+    tampered = dict(report)
+    tampered["entries"] = [entries[0]]
+    bad_res = client.post(
+        "/api/monitor/reports/verify",
+        headers=proctor_headers,
+        json={"report": tampered, "persist": False},
+    ).json()
+    assert bad_res["valid"] is False
+    assert bad_res["chain"]["valid"] is False
+
+    reports = client.get(
+        "/api/monitor/contests/2026-standalone/reports", headers=proctor_headers
+    ).json()
+    assert len(reports) == 1
+    assert reports[0]["valid"] is True

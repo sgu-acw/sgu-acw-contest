@@ -1,0 +1,173 @@
+/**
+ * assisted / standalone 双模式同步与降级引擎。
+ *
+ * - assisted 模式：按周期发送心跳、增量同步哈希链事件与单调区间、异步上传截图；
+ *   若网络中断或服务端宕机，自动保留在本地队列不中断监测，恢复连接后自动补传。
+ * - standalone 模式：零网络依赖，完全在本地记录哈希链、单调区间与截图文件，赛后导出报告。
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type {
+  DetectorStatus,
+  ServerPolicyMode,
+  WindowRuleMatch,
+} from '@sgu-acw/contest-protocol'
+import type { LocalAuditStore } from './audit-store.js'
+import type { MonotonicPresenceTracker } from './presence.js'
+
+export interface SyncStatusSnapshot {
+  mode: ServerPolicyMode
+  server_connected: boolean
+  last_sync_at: string | null
+  last_error: string
+  pending_events: number
+  pending_screenshots: number
+  server_presence_ms: number
+}
+
+export class ContestSyncEngine {
+  private serverConnected = false
+  private lastSyncAt: string | null = null
+  private lastError = ''
+  private serverPresenceMs = 0
+
+  constructor(
+    private readonly mode: ServerPolicyMode,
+    private readonly apiBaseUrl: string,
+    private readonly sessionId: string,
+    private readonly sessionToken: string,
+    private readonly storageDir: string,
+    private readonly auditStore: LocalAuditStore,
+    private readonly presence: MonotonicPresenceTracker,
+  ) {}
+
+  getSnapshot(): SyncStatusSnapshot {
+    const unsyncedShots = this.auditStore.getState().screenshots.filter((s) => !s.uploaded).length
+    return {
+      mode: this.mode,
+      server_connected: this.mode === 'assisted' ? this.serverConnected : false,
+      last_sync_at: this.lastSyncAt,
+      last_error: this.lastError,
+      pending_events: this.auditStore.getUnsyncedEntries().length,
+      pending_screenshots: unsyncedShots,
+      server_presence_ms: this.serverPresenceMs,
+    }
+  }
+
+  private authHeaders(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${this.sessionToken}`,
+    }
+  }
+
+  async sendHeartbeat(params: {
+    detectorStatus: DetectorStatus
+    detectorDetail: string
+    visibleCount: number
+    activeViolations: WindowRuleMatch[]
+  }): Promise<void> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return
+
+    const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/heartbeat`
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        body: JSON.stringify({
+          client_mono_ms: this.presence.getTotalMonoMs(),
+          detector_status: params.detectorStatus,
+          detector_detail: params.detectorDetail,
+          visible_count: params.visibleCount,
+          active_violations: params.activeViolations,
+          chain_head_hash: this.auditStore.getHeadHash(),
+          chain_seq: this.auditStore.getHeadSeq(),
+        }),
+      })
+      if (!resp.ok) {
+        this.serverConnected = false
+        this.lastError = `心跳返回 ${resp.status}`
+        return
+      }
+      const data = (await resp.json()) as { server_presence_ms?: number }
+      this.serverConnected = true
+      this.lastError = ''
+      this.lastSyncAt = new Date().toISOString()
+      if (typeof data.server_presence_ms === 'number') {
+        this.serverPresenceMs = data.server_presence_ms
+      }
+    } catch (err) {
+      this.serverConnected = false
+      this.lastError = err instanceof Error ? err.message : '服务端不可达（已切换本地缓存）'
+    }
+  }
+
+  async flushPending(): Promise<void> {
+    if (this.mode !== 'assisted' || !this.apiBaseUrl || !this.sessionToken) return
+
+    const unsynced = this.auditStore.getUnsyncedEntries()
+    const intervals = this.presence.getIntervals()
+    this.auditStore.updatePresence(intervals)
+
+    if (unsynced.length > 0 || intervals.length > 0) {
+      const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/sync`
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: this.authHeaders(),
+          body: JSON.stringify({
+            entries: unsynced,
+            presence_intervals: intervals,
+          }),
+        })
+        if (resp.ok) {
+          const data = (await resp.json()) as { chain_seq?: number }
+          if (typeof data.chain_seq === 'number') {
+            this.auditStore.markSyncedSeq(data.chain_seq)
+          } else if (unsynced.length > 0) {
+            this.auditStore.markSyncedSeq(unsynced[unsynced.length - 1].seq)
+          }
+          this.serverConnected = true
+          this.lastError = ''
+          this.lastSyncAt = new Date().toISOString()
+        }
+      } catch (err) {
+        this.serverConnected = false
+        this.lastError = err instanceof Error ? err.message : '事件同步失败，稍后自动重试'
+      }
+    }
+
+    // 尝试补传本地未上传的静默截图
+    const pendingShots = this.auditStore
+      .getState()
+      .screenshots.filter((s) => !s.uploaded && s.local_filename)
+    for (const shot of pendingShots.slice(0, 3)) {
+      const filePath = join(
+        this.storageDir,
+        'screenshots',
+        this.sessionId.replace(/[^A-Za-z0-9_-]/g, '_'),
+        shot.local_filename!,
+      )
+      try {
+        const buf = readFileSync(filePath)
+        const url = `${this.apiBaseUrl.replace(/\/+$/, '')}/api/client/sessions/${encodeURIComponent(this.sessionId)}/screenshots`
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: this.authHeaders(),
+          body: JSON.stringify({
+            screenshot_id: shot.screenshot_id,
+            captured_at: shot.captured_at,
+            sha256: shot.sha256,
+            content_type: 'image/jpeg',
+            image_b64: buf.toString('base64'),
+          }),
+        })
+        if (resp.ok) {
+          this.auditStore.markScreenshotUploaded(shot.screenshot_id)
+        }
+      } catch {
+        break
+      }
+    }
+  }
+}

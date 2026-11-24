@@ -1,0 +1,363 @@
+"""监考管理看板查询与处置接口。"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import func
+from sqlmodel import Session, select
+
+from ..db import get_session
+from ..deps import require_proctor
+from ..models import (
+    AuditEventRecord,
+    Contest,
+    ContestSession,
+    HeartbeatRecord,
+    OfflineReportRecord,
+    PresenceIntervalRecord,
+    ProctorSession,
+    ScreenshotRecord,
+    Team,
+    utcnow,
+)
+from ..schemas import ReportUploadRequest
+from .client import evaluate_and_optionally_store_report
+
+router = APIRouter(prefix="/api/monitor", tags=["monitor"])
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _iso_utc(dt: datetime | None) -> str | None:
+    aware = _as_utc(dt)
+    return aware.astimezone(UTC).isoformat().replace("+00:00", "Z") if aware else None
+
+
+@router.get("/contests/{slug}/overview")
+def contest_overview(
+    slug: str,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """返回实时监考总览：队伍、双轨在场时长、在线状态、可见窗口告警与截图数量。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    assert contest.id is not None
+
+    teams = list(
+        db.exec(
+            select(Team).where(Team.contest_id == contest.id).order_by(Team.team_code)  # type: ignore[arg-type]
+        ).all()
+    )
+    sessions = list(
+        db.exec(select(ContestSession).where(ContestSession.contest_id == contest.id)).all()
+    )
+    sess_by_team = {s.team_id: s for s in sessions}
+
+    shot_counts: dict[str, int] = {}
+    if sessions:
+        sids = [s.session_id for s in sessions]
+        rows = db.exec(
+            select(ScreenshotRecord.session_id, func.count())
+            .where(ScreenshotRecord.session_id.in_(sids))  # type: ignore[attr-defined]
+            .group_by(ScreenshotRecord.session_id)
+        ).all()
+        shot_counts = {str(sid): int(cnt) for sid, cnt in rows}
+
+    now = utcnow()
+    stale_after_sec = max(contest.heartbeat_interval_sec * 3, 30)
+
+    entries = []
+    counts = {
+        "total_teams": len(teams),
+        "online": 0,
+        "stale": 0,
+        "exited": 0,
+        "unbound": 0,
+        "with_violations": 0,
+    }
+
+    for team in teams:
+        sess = sess_by_team.get(team.id or -1)
+        if sess is None:
+            counts["unbound"] += 1
+            entries.append(
+                {
+                    "team_code": team.team_code,
+                    "team_name": team.team_name,
+                    "captain_student_id": team.captain_student_id,
+                    "captain_name": team.captain_name,
+                    "online_state": "unbound",
+                    "session": None,
+                }
+            )
+            continue
+
+        last_hb = _as_utc(sess.last_heartbeat_at)
+        if sess.status == "exited":
+            state = "exited"
+            counts["exited"] += 1
+        elif last_hb is None or (now - last_hb).total_seconds() > stale_after_sec:
+            state = "stale"
+            counts["stale"] += 1
+        else:
+            state = "online"
+            counts["online"] += 1
+
+        active_violations = json.loads(sess.active_violations_json or "[]")
+        if sess.violation_count > 0 or active_violations or sess.chain_tampered:
+            counts["with_violations"] += 1
+
+        entries.append(
+            {
+                "team_code": team.team_code,
+                "team_name": team.team_name,
+                "captain_student_id": team.captain_student_id,
+                "captain_name": team.captain_name,
+                "online_state": state,
+                "session": {
+                    "session_id": sess.session_id,
+                    "student_id": sess.student_id,
+                    "display_name": sess.display_name,
+                    "machine_id": sess.machine_id,
+                    "machine_released": sess.machine_released,
+                    "platform": sess.platform,
+                    "hostname": sess.hostname,
+                    "mode": sess.mode,
+                    "status": sess.status,
+                    "detector_status": sess.detector_status,
+                    "detector_detail": sess.detector_detail,
+                    "started_at": _iso_utc(sess.started_at),
+                    "last_heartbeat_at": _iso_utc(sess.last_heartbeat_at),
+                    "ended_at": _iso_utc(sess.ended_at),
+                    "client_mono_ms": sess.client_mono_ms,
+                    "server_presence_ms": sess.server_presence_ms,
+                    "presence_drift_ms": sess.client_mono_ms - sess.server_presence_ms,
+                    "violation_count": sess.violation_count,
+                    "warn_count": sess.warn_count,
+                    "active_violations": active_violations,
+                    "screenshot_count": shot_counts.get(sess.session_id, 0),
+                    "chain_seq": sess.chain_seq,
+                    "chain_head_hash": sess.chain_head_hash,
+                    "chain_tampered": sess.chain_tampered,
+                },
+            }
+        )
+
+    return {
+        "contest": {
+            "slug": contest.slug,
+            "title": contest.title,
+            "mode": contest.mode,
+            "fallback": contest.fallback,
+            "heartbeat_interval_sec": contest.heartbeat_interval_sec,
+        },
+        "summary": counts,
+        "items": entries,
+    }
+
+
+@router.get("/sessions/{session_id}")
+def session_detail(
+    session_id: str,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    sess = db.exec(select(ContestSession).where(ContestSession.session_id == session_id)).first()
+    if sess is None:
+        raise HTTPException(status_code=404, detail="参赛会话不存在")
+
+    team = db.get(Team, sess.team_id)
+    intervals = list(
+        db.exec(
+            select(PresenceIntervalRecord)
+            .where(PresenceIntervalRecord.session_id == session_id)
+            .order_by(PresenceIntervalRecord.id)  # type: ignore[arg-type]
+        ).all()
+    )
+    events = list(
+        db.exec(
+            select(AuditEventRecord)
+            .where(AuditEventRecord.session_id == session_id)
+            .order_by(AuditEventRecord.seq.desc())  # type: ignore[attr-defined]
+            .limit(200)
+        ).all()
+    )
+    heartbeats = list(
+        db.exec(
+            select(HeartbeatRecord)
+            .where(HeartbeatRecord.session_id == session_id)
+            .order_by(HeartbeatRecord.id.desc())  # type: ignore[attr-defined]
+            .limit(60)
+        ).all()
+    )
+    shots = list(
+        db.exec(
+            select(ScreenshotRecord)
+            .where(ScreenshotRecord.session_id == session_id)
+            .order_by(ScreenshotRecord.id.desc())  # type: ignore[attr-defined]
+            .limit(100)
+        ).all()
+    )
+
+    return {
+        "session": {
+            "session_id": sess.session_id,
+            "team_code": team.team_code if team else "",
+            "team_name": team.team_name if team else "",
+            "student_id": sess.student_id,
+            "display_name": sess.display_name,
+            "machine_id": sess.machine_id,
+            "machine_released": sess.machine_released,
+            "platform": sess.platform,
+            "hostname": sess.hostname,
+            "mode": sess.mode,
+            "status": sess.status,
+            "consent_version": sess.consent_version,
+            "consent_accepted_at": _iso_utc(sess.consent_accepted_at),
+            "detector_status": sess.detector_status,
+            "detector_detail": sess.detector_detail,
+            "started_at": _iso_utc(sess.started_at),
+            "last_heartbeat_at": _iso_utc(sess.last_heartbeat_at),
+            "ended_at": _iso_utc(sess.ended_at),
+            "client_mono_ms": sess.client_mono_ms,
+            "server_presence_ms": sess.server_presence_ms,
+            "violation_count": sess.violation_count,
+            "warn_count": sess.warn_count,
+            "chain_seq": sess.chain_seq,
+            "chain_head_hash": sess.chain_head_hash,
+            "chain_tampered": sess.chain_tampered,
+            "active_violations": json.loads(sess.active_violations_json or "[]"),
+        },
+        "presence_intervals": [
+            {
+                "interval_id": iv.interval_id,
+                "started_at": iv.started_at,
+                "ended_at": iv.ended_at,
+                "mono_duration_ms": iv.mono_duration_ms,
+                "reason": iv.reason,
+            }
+            for iv in intervals
+        ],
+        "heartbeats": [
+            {
+                "received_at": _iso_utc(h.received_at),
+                "client_mono_ms": h.client_mono_ms,
+                "detector_status": h.detector_status,
+                "visible_count": h.visible_count,
+                "violation_count": h.violation_count,
+            }
+            for h in heartbeats
+        ],
+        "events": [
+            {
+                "seq": e.seq,
+                "event_type": e.event_type,
+                "occurred_at": e.occurred_at,
+                "mono_ms": e.mono_ms,
+                "entry_hash": e.entry_hash,
+                "detail": json.loads(e.detail_json or "{}"),
+            }
+            for e in events
+        ],
+        "screenshots": [
+            {
+                "screenshot_id": s.screenshot_id,
+                "captured_at": s.captured_at,
+                "sha256": s.sha256,
+                "bytes_length": s.bytes_length,
+                "content_type": s.content_type,
+                "url": f"/api/monitor/screenshots/{s.screenshot_id}",
+            }
+            for s in shots
+        ],
+    }
+
+
+@router.get("/screenshots/{screenshot_id}")
+def get_screenshot(
+    screenshot_id: str,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+):
+    row = db.exec(
+        select(ScreenshotRecord).where(ScreenshotRecord.screenshot_id == screenshot_id)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="截图不存在")
+    path = Path(row.storage_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="截图文件缺失")
+    return FileResponse(path, media_type=row.content_type)
+
+
+@router.post("/sessions/{session_id}/release-machine")
+def release_machine(
+    session_id: str,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """现场故障换机时，允许监考员解除该队伍对旧设备的 machine_id 锁定。"""
+    sess = db.exec(select(ContestSession).where(ContestSession.session_id == session_id)).first()
+    if sess is None:
+        raise HTTPException(status_code=404, detail="参赛会话不存在")
+    sess.machine_released = True
+    db.add(sess)
+    db.commit()
+    return {"ok": True, "session_id": sess.session_id, "machine_released": True}
+
+
+@router.post("/reports/verify")
+def verify_report(
+    payload: ReportUploadRequest,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """监考看板在线验真离线报告 JSON（Ed25519 策略签名 + SHA-256 哈希链）。"""
+    return evaluate_and_optionally_store_report(payload.report, db, persist=payload.persist)
+
+
+@router.get("/contests/{slug}/reports")
+def list_contest_reports(
+    slug: str,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> list[dict]:
+    rows = list(
+        db.exec(
+            select(OfflineReportRecord)
+            .where(OfflineReportRecord.contest_slug == slug)
+            .order_by(OfflineReportRecord.uploaded_at.desc())  # type: ignore[attr-defined]
+        ).all()
+    )
+    return [
+        {
+            "id": r.id,
+            "contest_slug": r.contest_slug,
+            "session_id": r.session_id,
+            "student_id": r.student_id,
+            "display_name": r.display_name,
+            "team_code": r.team_code,
+            "mode": r.mode,
+            "valid": r.valid,
+            "policy_valid": r.policy_valid,
+            "chain_valid": r.chain_valid,
+            "errors": json.loads(r.errors_json or "[]"),
+            "entry_count": r.entry_count,
+            "violation_count": r.violation_count,
+            "total_client_mono_ms": r.total_client_mono_ms,
+            "head_hash": r.head_hash,
+            "uploaded_at": _iso_utc(r.uploaded_at),
+        }
+        for r in rows
+    ]

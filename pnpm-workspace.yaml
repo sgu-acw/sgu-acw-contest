@@ -1,0 +1,8 @@
+packages:
+  - "packages/*"
+  - "dashboard"
+  - "client"
+
+allowBuilds:
+  esbuild: true
+  electron: true

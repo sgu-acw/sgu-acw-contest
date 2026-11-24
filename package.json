@@ -1,0 +1,15 @@
+{
+  "name": "sgu-acw-contest",
+  "version": "0.2.0",
+  "private": true,
+  "description": "韶关学院算法竞赛工作坊 · 校赛竞赛环境管理系统（独立仓库）",
+  "scripts": {
+    "protocol:build": "pnpm --filter @sgu-acw/contest-protocol build",
+    "protocol:test": "pnpm --filter @sgu-acw/contest-protocol test",
+    "dashboard:dev": "pnpm --filter @sgu-acw/contest-dashboard dev",
+    "dashboard:build": "pnpm --filter @sgu-acw/contest-dashboard build",
+    "client:dev": "pnpm --filter @sgu-acw/contest-client dev",
+    "client:build": "pnpm --filter @sgu-acw/contest-client build",
+    "verify:js": "pnpm protocol:build && pnpm protocol:test && pnpm dashboard:build && pnpm client:build"
+  }
+}
