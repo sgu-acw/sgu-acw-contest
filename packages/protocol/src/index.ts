@@ -18,6 +18,7 @@ import {
 import type { AuditEntry, AuditEventPayload, ChainVerificationResult, ContestReport } from './types.js'
 
 export * from './types.js'
+export { screenshotDelayRange } from './screenshot-timing.js'
 export {
   canonicalJson,
   buildHashPreimage,

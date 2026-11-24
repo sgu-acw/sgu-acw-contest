@@ -229,6 +229,55 @@ def test_contest_partial_update_validates_effective_times_and_preserves_policy(
     assert "/acm/contest/200" in nav_paths and "/acm/contest/100" not in nav_paths
 
 
+def test_scheduled_screenshot_settings_patch_and_sign(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    endpoint = f"/api/contests/{contest['slug']}"
+    response = client.patch(
+        endpoint,
+        headers=proctor_headers,
+        json={
+            "screenshot": {
+                "enabled": True,
+                "interval_sec": 60,
+                "jitter_sec": 10,
+                "max_width": 1600,
+                "quality": 80,
+            }
+        },
+    )
+    assert response.status_code == 200
+    response = client.patch(
+        endpoint,
+        headers=proctor_headers,
+        json={"screenshot": {"interval_sec": 90, "jitter_sec": 0}},
+    )
+    assert response.status_code == 200
+    expected = {
+        "enabled": True,
+        "interval_sec": 90,
+        "jitter_sec": 0,
+        "max_width": 1600,
+        "quality": 80,
+    }
+    assert response.json()["screenshot"] == expected
+
+    invalid = client.patch(
+        endpoint,
+        headers=proctor_headers,
+        json={"screenshot": {"interval_sec": 14}},
+    )
+    assert invalid.status_code == 422
+    envelope = client.get(f"{endpoint}/policy").json()
+    assert verify_policy_envelope(envelope, contest["public_key_pem"]) == (True, None)
+    assert envelope["policy"]["screenshot"] == expected
+
+    response = client.patch(
+        endpoint, headers=proctor_headers, json={"screenshot": {"enabled": False}}
+    )
+    assert response.status_code == 200
+    assert response.json()["screenshot"] == {**expected, "enabled": False}
+
+
 def test_captain_import_preserves_existing_members_when_omitted(client, proctor_headers):
     contest = _create_sample_contest(client, proctor_headers)
     _import_sample_team(client, proctor_headers)

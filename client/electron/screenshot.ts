@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { desktopCapturer } from 'electron'
-import { sha256Hex, type ScreenshotManifestItem, type ScreenshotPolicy } from '@sgu-acw/contest-protocol'
+import { screenshotDelayRange, sha256Hex, type ScreenshotManifestItem, type ScreenshotPolicy } from '@sgu-acw/contest-protocol'
 
 export interface CapturedScreenshot {
   manifest: ScreenshotManifestItem
@@ -43,10 +43,8 @@ export class SilentScreenshotScheduler {
   }
 
   private nextDelayMs(): number {
-    const base = Math.max(15, this.policy.interval_sec)
-    const jitter = Math.max(0, Math.min(this.policy.jitter_sec, Math.floor(base / 2)))
-    const offset = jitter > 0 ? Math.floor((Math.random() * 2 - 1) * jitter) : 0
-    return Math.max(10, base + offset) * 1000
+    const { min, max } = screenshotDelayRange(this.policy)
+    return (min + Math.floor(Math.random() * (max - min + 1))) * 1000
   }
 
   private scheduleNext() {

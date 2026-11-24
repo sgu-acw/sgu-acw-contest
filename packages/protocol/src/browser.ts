@@ -6,6 +6,7 @@ import { canonicalJson } from './canonical.js'
 import type { AuditEntry, ChainVerificationResult } from './types.js'
 
 export * from './types.js'
+export { screenshotDelayRange } from './screenshot-timing.js'
 export { canonicalJson, buildHashPreimage }
 
 export async function sha256HexBrowser(input: string): Promise<string> {

@@ -1,4 +1,4 @@
-import type { SignedPolicyEnvelope } from '@sgu-acw/contest-protocol/browser'
+import type { ScreenshotPolicy, SignedPolicyEnvelope } from '@sgu-acw/contest-protocol/browser'
 
 const TOKEN_KEY = 'sgu_contest_proctor_token'
 
@@ -66,13 +66,7 @@ export interface ContestRecord {
   window_scan_interval_sec: number
   consent_version: string
   consent_text?: string
-  screenshot?: {
-    enabled: boolean
-    interval_sec: number
-    jitter_sec: number
-    max_width: number
-    quality: number
-  }
+  screenshot?: ScreenshotPolicy
   allow_precheck_bypass?: boolean
   has_unlock_pin: boolean
   public_key_pem: string

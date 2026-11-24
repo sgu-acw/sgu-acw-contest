@@ -7,6 +7,7 @@ import {
   generateEd25519KeyPair,
   hashUnlockPin,
   reportFilename,
+  screenshotDelayRange,
   signPolicyBundle,
   verifyAuditChain,
   verifyContestReport,
@@ -58,6 +59,12 @@ test('canonicalJson sorts nested object keys deterministically', () => {
   const b = canonicalJson({ a: { x: [3, { c: 5, d: 4 }], y: 2 }, b: 1 })
   assert.equal(a, b)
   assert.equal(a, '{"a":{"x":[3,{"c":5,"d":4}],"y":2},"b":1}')
+})
+
+test('screenshot delay range uses the configured interval and effective jitter', () => {
+  assert.deepEqual(screenshotDelayRange({ interval_sec: 180, jitter_sec: 30 }), { min: 150, max: 210 })
+  assert.deepEqual(screenshotDelayRange({ interval_sec: 90, jitter_sec: 0 }), { min: 90, max: 90 })
+  assert.deepEqual(screenshotDelayRange({ interval_sec: 15, jitter_sec: 300 }), { min: 10, max: 22 })
 })
 
 test('Ed25519 policy signing detects tampering and untrusted public keys', () => {

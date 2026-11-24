@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowLeft, ChevronRight, Download, Plus, RefreshCw, Search, Upload } from 'lucide-vue-next'
+import { screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
 import { ApiError, dashboardApi, type ContestRecord, type TeamRecord } from '../api'
 import ContestSettingsForm from './ContestSettingsForm.vue'
 
@@ -23,6 +24,13 @@ const section = ref<'info' | 'teams'>('info')
 const visibleContests = computed(() => props.contests.filter((c) => (Date.parse(c.end_at) <= props.now) === archive.value))
 const contest = computed(() => props.contests.find((c) => c.slug === props.selectedSlug))
 const displayedContest = computed(() => visibleContests.value.find((c) => c.slug === props.selectedSlug))
+const screenshotSummary = computed(() => {
+  const row = displayedContest.value
+  if (row?.mode === 'standalone') return '适用于在线监考模式'
+  if (!row?.screenshot?.enabled) return '已关闭'
+  const { min, max } = screenshotDelayRange(row.screenshot)
+  return `已开启 · 每 ${min === max ? min : `${min}–${max}`} 秒抓拍一次`
+})
 const modeLabel = (mode: ContestRecord['mode']) => mode === 'assisted' ? '在线监考' : '离线单机'
 const phaseLabel = (row: ContestRecord) =>
   Date.parse(row.end_at) <= props.now ? '已结束' : Date.parse(row.start_at) > props.now ? '即将开始' : '进行中'
@@ -114,6 +122,17 @@ function setArchive(value: boolean) {
   if (panel.value === 'detail') {
     section.value = 'info'
     notice.value = ''
+  }
+}
+
+async function editSettings(focusScreenshot = false) {
+  panel.value = 'edit'
+  notice.value = ''
+  if (focusScreenshot) {
+    await nextTick()
+    const settings = document.getElementById('scheduled-screenshot-settings')
+    settings?.focus({ preventScroll: true })
+    settings?.scrollIntoView({ block: 'start' })
   }
 }
 
@@ -263,7 +282,7 @@ async function importTeams() {
                 {{ phaseLabel(contest) }} · {{ contest.slug }}
               </p>
             </div>
-            <button v-if="panel === 'detail' && section === 'info'" type="button" class="contest-button" @click="panel = 'edit'; notice = ''">
+            <button v-if="panel === 'detail' && section === 'info'" type="button" class="contest-button" @click="editSettings()">
               编辑设置
             </button>
           </div>
@@ -299,16 +318,16 @@ async function importTeams() {
               <div class="sm:col-span-2"><dt class="text-muted-foreground">比赛入口</dt><dd class="break-all">{{ displayedContest.contest_url }}</dd></div>
               <div class="sm:col-span-2"><dt class="text-muted-foreground">监考服务地址</dt><dd class="break-all">{{ displayedContest.api_base_url }}</dd></div>
             </dl>
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
+              <div class="min-w-0 space-y-1 text-sm">
+                <h3 class="font-semibold">定时截图</h3>
+                <p class="text-muted-foreground">{{ screenshotSummary }}</p>
+              </div>
+              <button type="button" class="contest-button" @click="editSettings(true)">设置定时截图</button>
+            </div>
             <details class="rounded-md border border-border px-3 text-sm">
               <summary class="min-h-11 cursor-pointer py-3 font-medium">监考策略</summary>
               <dl class="space-y-3 pb-3">
-                <div v-if="displayedContest.screenshot">
-                  <dt class="text-muted-foreground">定时截图</dt>
-                  <dd v-if="displayedContest.screenshot.enabled">
-                    每 {{ displayedContest.screenshot.interval_sec }} 秒 · 波动 {{ displayedContest.screenshot.jitter_sec }} 秒 · 最大宽度 {{ displayedContest.screenshot.max_width }} px · 质量 {{ displayedContest.screenshot.quality }}%
-                  </dd>
-                  <dd v-else>已关闭</dd>
-                </div>
                 <div>
                   <dt class="text-muted-foreground">参赛须知（{{ displayedContest.consent_version }}）</dt>
                   <dd class="whitespace-pre-wrap break-words">{{ displayedContest.consent_text }}</dd>

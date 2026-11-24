@@ -30,7 +30,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-vue-next'
-import type { PolicyBundle } from '@sgu-acw/contest-protocol/browser'
+import { screenshotDelayRange, type PolicyBundle } from '@sgu-acw/contest-protocol/browser'
 import type {
   ClientRuntimeSnapshot,
   PrecheckResult,
@@ -120,6 +120,12 @@ let unsub: (() => void) | null = null
 const isRunning = computed(() => Boolean(runtime.value?.active && runtime.value?.session))
 const inBrowserMode = computed(() => Boolean(isRunning.value && runtime.value?.in_browser))
 const isPolicyStandalone = computed(() => policy.value?.server_policy.mode === 'standalone')
+const scheduledScreenshotRange = computed(() => {
+  const screenshot = policy.value?.screenshot
+  if (isPolicyStandalone.value || !screenshot?.enabled) return ''
+  const { min, max } = screenshotDelayRange(screenshot)
+  return min === max ? String(min) : `${min}–${max}`
+})
 const needsPinForFallback = computed(
   () => policy.value?.server_policy.mode === 'assisted' && policy.value?.server_policy.fallback === 'pin',
 )
@@ -1120,9 +1126,15 @@ onBeforeUnmount(() => {
             <div class="flex items-start gap-3 p-4">
               <Camera class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="text-sm font-medium">在线监考按需抽查与全程时长留痕</p>
-                <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  仅在在线模式下由监考员人工抽查时静默抓拍屏幕（单机模式不自动存图），并记录在线时长用于赛风复核。
+                <p class="text-sm font-medium">{{ isPolicyStandalone ? '在场时长与运行日志' : '屏幕抓拍与在场时长' }}</p>
+                <p v-if="scheduledScreenshotRange" class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  绑定在线会话后，客户端每 {{ scheduledScreenshotRange }} 秒自动抓拍桌面屏幕。监考员也可以手动抓拍。
+                </p>
+                <p v-else-if="!isPolicyStandalone" class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  本场定时截图已关闭。在线监考期间，监考员可手动抓拍桌面屏幕。客户端会记录在场时长。
+                </p>
+                <p v-else class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  离线单机模式在本地记录在场时长与运行日志，用于赛后复核。
                 </p>
               </div>
             </div>

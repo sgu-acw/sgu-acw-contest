@@ -270,9 +270,9 @@ def update_contest(
     if payload.allow_precheck_bypass is not None:
         contest.allow_precheck_bypass = payload.allow_precheck_bypass
     if payload.screenshot is not None:
-        contest.screenshot_config_json = json.dumps(
-            payload.screenshot.model_dump(), ensure_ascii=False
-        )
+        screenshot = json.loads(contest.screenshot_config_json)
+        screenshot.update(payload.screenshot.model_dump(exclude_unset=True))
+        contest.screenshot_config_json = json.dumps(screenshot, ensure_ascii=False)
     if payload.forbidden_apps is not None:
         contest.forbidden_apps_json = json.dumps(
             [r.model_dump() for r in payload.forbidden_apps], ensure_ascii=False
