@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
-import json
 
 from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
@@ -61,8 +61,12 @@ def init_db() -> None:
                 )
             )
         contest_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contests)")).all()}
-        if "contest_password" not in contest_cols:
-            conn.execute(text("ALTER TABLE contests ADD COLUMN contest_password TEXT NOT NULL DEFAULT ''"))
+        if contest_cols and "contest_password" not in contest_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contests ADD COLUMN contest_password TEXT NOT NULL DEFAULT ''"
+                )
+            )
         if contest_cols and "browser_config_json" not in contest_cols:
             conn.execute(
                 text(
@@ -109,7 +113,9 @@ def _merge_default_forbidden_patterns(engine: Engine) -> None:
 
     defaults_by_id = {str(rule["id"]): rule for rule in DEFAULT_FORBIDDEN_APPS}
     with Session(engine) as session:
-        active_contests = session.exec(select(Contest).where(Contest.end_at > datetime.now(UTC))).all()
+        active_contests = session.exec(
+            select(Contest).where(Contest.end_at > datetime.now(UTC))
+        ).all()
         for contest in active_contests:
             rules = json.loads(contest.forbidden_apps_json or "[]")
             changed = False

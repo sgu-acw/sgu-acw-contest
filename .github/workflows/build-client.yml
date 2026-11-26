@@ -1,0 +1,110 @@
+name: Build Client Packages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "client/**"
+      - "packages/protocol/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/build-client.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: build-client-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  package-clients:
+    name: Build cross-platform Electron packages
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run protocol tests
+        run: pnpm protocol:build && pnpm protocol:test
+
+      - name: Package macOS, Windows, Win7, and Linux clients
+        run: bash client/scripts/package.sh build-out
+
+      - name: Compress release archives and checksums
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./client/package.json').version")
+          mkdir -p release-assets
+
+          # macOS (.app 内含 .framework 符号链接，必须使用 zip -ry 保留软链)
+          for arch in arm64 x64; do
+            dir="build-out/portable/SGU-ACW-Contest-darwin-${arch}"
+            if [ -d "$dir" ]; then
+              (cd "$dir" && zip -qry "$GITHUB_WORKSPACE/release-assets/SGU-ACW-Contest-v${VERSION}-macos-${arch}.zip" .)
+            fi
+          done
+
+          # Windows 10/11 (Electron 35)
+          for arch in x64 arm64; do
+            dir="build-out/portable/SGU-ACW-Contest-win32-${arch}"
+            if [ -d "$dir" ]; then
+              (cd "$dir" && zip -qr "$GITHUB_WORKSPACE/release-assets/SGU-ACW-Contest-v${VERSION}-win-${arch}.zip" .)
+            fi
+          done
+
+          # Windows 7 兼容版 (Electron 22)
+          for arch in x64 ia32; do
+            dir="build-out/win7/SGU-ACW-Contest-win32-${arch}"
+            if [ -d "$dir" ]; then
+              (cd "$dir" && zip -qr "$GITHUB_WORKSPACE/release-assets/SGU-ACW-Contest-v${VERSION}-win7-${arch}.zip" .)
+            fi
+          done
+
+          # Linux 便携 tar.gz（保留可执行权限）
+          for arch in x64 arm64; do
+            dir="build-out/portable/SGU-ACW-Contest-linux-${arch}"
+            if [ -d "$dir" ]; then
+              tar -C "$dir" -czf "release-assets/SGU-ACW-Contest-v${VERSION}-linux-${arch}.tar.gz" .
+            fi
+          done
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sgu-acw-contest-client-packages
+          path: release-assets/*
+          retention-days: 14
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "SGU ACW Contest ${TAG}" \
+              --generate-notes
+          fi

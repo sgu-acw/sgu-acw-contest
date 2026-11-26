@@ -52,7 +52,11 @@ def _validated_contest_url(url: str) -> str:
 
 def _resolved_browser_policy(contest: Contest) -> dict[str, Any]:
     raw = json.loads(contest.browser_config_json or "{}")
-    policy = raw if isinstance(raw, dict) and raw.get("contest_url") else build_default_browser_policy()
+    policy = (
+        raw
+        if isinstance(raw, dict) and raw.get("contest_url")
+        else build_default_browser_policy()
+    )
     for field in ("navigation_allowlist", "auth_allowlist"):
         rules = policy.get(field, [])
         nowcoder_rule = next(
