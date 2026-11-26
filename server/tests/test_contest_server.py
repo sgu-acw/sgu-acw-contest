@@ -669,3 +669,32 @@ def test_offline_report_upload_and_tamper_detection(client, proctor_headers):
     ).json()
     assert len(reports) == 1
     assert reports[0]["valid"] is True
+
+
+def test_active_contests_receive_new_default_forbidden_patterns(client, proctor_headers):
+    import json
+
+    from sqlmodel import Session, select
+
+    from app import db as db_module
+    from app.models import Contest
+
+    contest = _create_sample_contest(client, proctor_headers, slug="legacy-rules")
+    with Session(db_module.get_engine()) as session:
+        row = session.exec(select(Contest).where(Contest.slug == contest["slug"])).one()
+        rules = json.loads(row.forbidden_apps_json)
+        ai_rule = next(rule for rule in rules if rule["id"] == "ai-chat")
+        ai_rule["process_patterns"] = ["chatgpt", "custom-tool"]
+        ai_rule["title_patterns"] = ["chatgpt"]
+        row.forbidden_apps_json = json.dumps(rules, ensure_ascii=False)
+        session.add(row)
+        session.commit()
+
+    db_module.init_db()
+
+    policy = client.get(f"/api/contests/{contest['slug']}/policy").json()["policy"]
+    ai_rule = next(rule for rule in policy["forbidden_apps"] if rule["id"] == "ai-chat")
+    assert "custom-tool" in ai_rule["process_patterns"]
+    assert "workbuddy" in ai_rule["process_patterns"]
+    assert "codebuddy" in ai_rule["process_patterns"]
+    assert "workbuddy" in ai_rule["title_patterns"]

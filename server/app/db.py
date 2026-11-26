@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
+import json
 
 from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from .config import get_settings
 
@@ -96,6 +98,33 @@ def init_db() -> None:
                     "ADD COLUMN current_url VARCHAR(512) NOT NULL DEFAULT ''"
                 )
             )
+    _merge_default_forbidden_patterns(engine)
+
+
+def _merge_default_forbidden_patterns(engine: Engine) -> None:
+    """把内置受限规则里新增的关键词补进尚未结束的比赛，保留管理员已有的配置。"""
+    from .models import DEFAULT_FORBIDDEN_APPS, Contest
+
+    defaults_by_id = {str(rule["id"]): rule for rule in DEFAULT_FORBIDDEN_APPS}
+    with Session(engine) as session:
+        active_contests = session.exec(select(Contest).where(Contest.end_at > datetime.now(UTC))).all()
+        for contest in active_contests:
+            rules = json.loads(contest.forbidden_apps_json or "[]")
+            changed = False
+            for rule in rules:
+                default_rule = defaults_by_id.get(str(rule.get("id")))
+                if default_rule is None:
+                    continue
+                for field in ("process_patterns", "title_patterns"):
+                    current = list(rule.get(field) or [])
+                    missing = [p for p in default_rule[field] if p not in current]  # type: ignore[union-attr]
+                    if missing:
+                        rule[field] = current + missing
+                        changed = True
+            if changed:
+                contest.forbidden_apps_json = json.dumps(rules, ensure_ascii=False)
+                session.add(contest)
+        session.commit()
 
 
 def get_session() -> Iterator[Session]:
