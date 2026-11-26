@@ -93,7 +93,14 @@ public class VisibleWindowEnumerator {
 }
 "@
 Add-Type -TypeDefinition $code -Language CSharp | Out-Null
-[VisibleWindowEnumerator]::ListVisible() | ConvertTo-Json -Compress
+$windows = [VisibleWindowEnumerator]::ListVisible()
+if (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue) {
+  $windows | ConvertTo-Json -Compress
+} else {
+  Add-Type -AssemblyName System.Web.Extensions
+  $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+  $serializer.Serialize($windows)
+}
 `
 
 const MACOS_JXA_SCRIPT = `

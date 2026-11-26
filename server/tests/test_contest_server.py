@@ -141,6 +141,43 @@ def test_signed_policy_and_emergency_pin(client, proctor_headers):
     assert ok2 is False
 
 
+def test_contest_password_requires_active_bound_client(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    slug = contest["slug"]
+    password = "test-contest-pass"
+    endpoint = f"/api/contests/{slug}"
+    assert client.patch(
+        endpoint, json={"contest_password": password}, headers=proctor_headers
+    ).status_code == 200
+    assert password not in client.get(f"{endpoint}/policy").text
+    assert password not in client.get("/api/contests/public").text
+    _import_sample_team(client, proctor_headers, slug)
+
+    bind = client.post("/api/client/sessions/bind", json={
+        "contest_slug": slug,
+        "machine_id": "password-test-device",
+        "platform": "win32",
+        "consent_version": contest["consent_version"],
+        "consent_accepted_at": datetime.now(UTC).isoformat(),
+        "dev_student_id": "24125023005",
+    })
+    assert bind.status_code == 200, bind.text
+    session = bind.json()
+    assert password not in bind.text
+    path = f"/api/client/sessions/{session['session_id']}/contest-password"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=proctor_headers).status_code == 401
+    headers = {"Authorization": f"Bearer {session['session_token']}"}
+    response = client.get(path, headers=headers)
+    assert response.json() == {"contest_password": password}
+    assert response.headers["Cache-Control"] == "no-store"
+
+    assert client.patch(
+        endpoint, json={"contest_password": ""}, headers=proctor_headers
+    ).status_code == 200
+    assert client.get(path, headers=headers).status_code == 404
+
+
 def test_nowcoder_completeness_callback_is_in_navigation_and_auth_policy(client, proctor_headers):
     contest = _create_sample_contest(client, proctor_headers)
     browser = client.get(f"/api/contests/{contest['slug']}/policy").json()["policy"]["browser"]

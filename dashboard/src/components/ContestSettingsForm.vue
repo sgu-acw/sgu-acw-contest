@@ -22,6 +22,7 @@ const original = {
   start_at: localDateTime(new Date(contest?.start_at ?? now)),
   end_at: localDateTime(new Date(contest?.end_at ?? now + 5 * 3_600_000)),
   contest_url: contest?.contest_url ?? 'https://ac.nowcoder.com/acm/contest/vip-index',
+  contest_password: contest?.contest_password ?? '',
   mode: contest?.mode ?? 'assisted',
   fallback: contest?.fallback ?? 'pin',
   api_base_url: contest?.api_base_url ?? window.location.origin,
@@ -130,6 +131,10 @@ async function save() {
       <label class="space-y-1.5 text-sm sm:col-span-2">
         <span>比赛入口</span>
         <input v-model="form.contest_url" class="contest-input" type="url" maxlength="512" required />
+      </label>
+      <label class="min-w-0 space-y-1.5 text-sm">
+        <span>牛客参赛密码（选填）</span>
+        <input v-model="form.contest_password" class="contest-input" type="password" autocomplete="new-password" maxlength="128" />
       </label>
       <label class="min-w-0 space-y-1.5 text-sm">
         <span>开始时间（本地时间）</span>

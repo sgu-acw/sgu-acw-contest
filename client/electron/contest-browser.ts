@@ -7,8 +7,9 @@
  * - Resource Allowlist：经 session.webRequest 过滤未授权第三方静态资源
  * - 禁地址栏、禁 DevTools、拦截非法 window.open，发生渲染崩溃自动重建并恢复最近合法页面
  */
-import { BrowserWindow, WebContentsView, session } from 'electron'
+import { BrowserView, BrowserWindow, WebContentsView, session } from 'electron'
 import type { BrowserPolicy, UrlAllowRule } from '@sgu-acw/contest-protocol'
+import { isNowcoderSubmissionUrl } from './nowcoder-navigation.js'
 
 export interface ContestBrowserState {
   attached: boolean
@@ -83,7 +84,7 @@ function matchUrlRules(rawUrl: string, rules: UrlAllowRule[]): boolean {
 }
 
 export class RestrictedContestBrowser {
-  private view: WebContentsView | null = null
+  private view: WebContentsView | BrowserView | null = null
   private policy: BrowserPolicy = DEFAULT_BROWSER_POLICY
   private topOffset = 52
   private visible = false
@@ -114,6 +115,7 @@ export class RestrictedContestBrowser {
 
   private isNavigationAllowed(rawUrl: string): boolean {
     return (
+      isNowcoderSubmissionUrl(rawUrl, this.policy.contest_url) ||
       matchUrlRules(rawUrl, this.policy.navigation_allowlist) ||
       matchUrlRules(rawUrl, this.policy.auth_allowlist)
     )
@@ -193,15 +195,17 @@ export class RestrictedContestBrowser {
       const wc = this.view.webContents
       this.state.url = wc.getURL() || this.state.url
       this.state.title = wc.getTitle() || this.state.title
-      this.state.canGoBack = wc.navigationHistory.canGoBack()
-      this.state.canGoForward = wc.navigationHistory.canGoForward()
+      const history = wc.navigationHistory ?? wc
+      this.state.canGoBack = history.canGoBack()
+      this.state.canGoForward = history.canGoForward()
     }
     this.onStateChange({ ...this.state })
   }
 
   private createView() {
     this.installSessionFilter()
-    const view = new WebContentsView({
+    const View = WebContentsView ?? BrowserView
+    const view = new View({
       webPreferences: {
         partition: 'persist:contest-nowcoder',
         contextIsolation: true,
@@ -302,7 +306,8 @@ export class RestrictedContestBrowser {
   private attachToWindow() {
     if (!this.view || this.win.isDestroyed()) return
     try {
-      this.win.contentView.addChildView(this.view)
+      if (this.view instanceof BrowserView) this.win.addBrowserView(this.view)
+      else this.win.contentView.addChildView(this.view)
     } catch {
       // 已挂载时忽略
     }
@@ -362,15 +367,15 @@ export class RestrictedContestBrowser {
   }
 
   goBack() {
-    if (this.view && this.view.webContents.navigationHistory.canGoBack()) {
-      this.view.webContents.navigationHistory.goBack()
-    }
+    const wc = this.view?.webContents
+    const history = wc?.navigationHistory ?? wc
+    if (history?.canGoBack()) history.goBack()
   }
 
   goForward() {
-    if (this.view && this.view.webContents.navigationHistory.canGoForward()) {
-      this.view.webContents.navigationHistory.goForward()
-    }
+    const wc = this.view?.webContents
+    const history = wc?.navigationHistory ?? wc
+    if (history?.canGoForward()) history.goForward()
   }
 
   reload() {
@@ -387,7 +392,8 @@ export class RestrictedContestBrowser {
     if (!this.view) return
     try {
       if (!this.win.isDestroyed()) {
-        this.win.contentView.removeChildView(this.view)
+        if (this.view instanceof BrowserView) this.win.removeBrowserView(this.view)
+        else this.win.contentView.removeChildView(this.view)
       }
       if (!this.view.webContents.isDestroyed()) {
         this.view.webContents.close()

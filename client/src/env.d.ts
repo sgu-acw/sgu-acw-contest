@@ -53,6 +53,7 @@ export interface ClientRuntimeSnapshot {
   offline_since: string | null
   loaded_policy: PolicyBundle | null
   session: ReportSessionMeta | null
+  can_copy_contest_password: boolean
   client_mono_ms: number
   latest_scan: WindowScanResult | null
   sync: SyncStatusSnapshot | null
@@ -88,10 +89,12 @@ export interface ContestClientBridge {
   openScreenSettings(): Promise<{ ok: boolean }>
   bindAssistedOAuth(payload: {
     consentAcceptedAt: string
+    loginMethod?: 'qr'
     resumeSessionId?: string
     devStudentId?: string
     devDisplayName?: string
   }): Promise<ClientRuntimeSnapshot>
+  copyContestPassword(): Promise<void>
   startStandalone(payload: {
     teamCode: string
     teamName: string

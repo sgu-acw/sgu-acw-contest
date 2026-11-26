@@ -23,6 +23,7 @@ export async function runWorkshopOAuthLoopback(params: {
   workshopPublicUrl: string
   clientId: string
   scopes?: string
+  loginMethod?: 'qr'
   timeoutMs?: number
 }): Promise<LoopbackOAuthResult> {
   const codeVerifier = base64url(randomBytes(48))
@@ -48,7 +49,7 @@ export async function runWorkshopOAuthLoopback(params: {
         )
       }
 
-      if (err) {
+      if (err && returnedState === state) {
         finishHtml('授权已取消', '你可以关闭此标签页并返回校赛客户端。')
         cleanup()
         reject(new Error(`工作坊 OAuth 授权失败：${err}`))
@@ -88,13 +89,16 @@ export async function runWorkshopOAuthLoopback(params: {
         code_challenge_method: 'S256',
       })
       query.delete('response_type_unused')
+      if (params.loginMethod === 'qr') query.set('login_method', 'qr')
       const authUrl = `${params.workshopPublicUrl.replace(/\/+$/, '')}/oauth/authorize?${query.toString()}`
-      void shell.openExternal(authUrl)
-
       timer = setTimeout(() => {
         cleanup()
         reject(new Error('等待工作坊 OAuth 授权超时，请重新点击登录'))
       }, params.timeoutMs ?? 180_000)
+      void shell.openExternal(authUrl).catch((error) => {
+        cleanup()
+        reject(error)
+      })
     })
 
     server.on('error', (err) => {

@@ -62,6 +62,7 @@ export interface ContestRecord {
   fallback: 'pin' | 'open'
   api_base_url: string
   contest_url?: string
+  contest_password?: string
   heartbeat_interval_sec: number
   window_scan_interval_sec: number
   consent_version: string

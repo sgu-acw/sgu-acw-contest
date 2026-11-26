@@ -61,6 +61,8 @@ def init_db() -> None:
                 )
             )
         contest_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contests)")).all()}
+        if "contest_password" not in contest_cols:
+            conn.execute(text("ALTER TABLE contests ADD COLUMN contest_password TEXT NOT NULL DEFAULT ''"))
         if contest_cols and "browser_config_json" not in contest_cols:
             conn.execute(
                 text(

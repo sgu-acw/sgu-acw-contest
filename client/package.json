@@ -1,6 +1,6 @@
 {
   "name": "@sgu-acw/contest-client",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.js",
@@ -21,9 +21,11 @@
     "@vitejs/plugin-vue": "^5.2.3",
     "autoprefixer": "^10.4.21",
     "electron": "^35.2.1",
+    "esbuild": "0.25.12",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.3",
+    "undici": "^5.29.0",
     "vite": "^6.2.6",
     "vue-tsc": "^2.2.8"
   }

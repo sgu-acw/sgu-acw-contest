@@ -110,6 +110,7 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
         "id": contest.id,
         "slug": contest.slug,
         "title": contest.title,
+        "contest_password": contest.contest_password,
         "start_at": _iso_utc(contest.start_at),
         "end_at": _iso_utc(contest.end_at),
         "mode": contest.mode,
@@ -202,6 +203,7 @@ def create_contest(
     contest = Contest(
         slug=payload.slug,
         title=_validated_title(payload.title),
+        contest_password=payload.contest_password,
         start_at=start_at,
         end_at=end_at,
         mode=payload.mode,
@@ -247,6 +249,8 @@ def update_contest(
             contest.end_at = end_at
     if payload.title is not None:
         contest.title = _validated_title(payload.title)
+    if payload.contest_password is not None:
+        contest.contest_password = payload.contest_password
     if payload.mode is not None:
         contest.mode = payload.mode
     if payload.fallback is not None:

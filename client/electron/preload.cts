@@ -13,10 +13,12 @@ const api = {
   openScreenSettings: () => ipcRenderer.invoke('system:open-screen-settings'),
   bindAssistedOAuth: (payload: {
     consentAcceptedAt: string
+    loginMethod?: 'qr'
     resumeSessionId?: string
     devStudentId?: string
     devDisplayName?: string
   }) => ipcRenderer.invoke('session:bind-assisted', payload),
+  copyContestPassword: () => ipcRenderer.invoke('session:copy-contest-password'),
   startStandalone: (payload: {
     teamCode: string
     teamName: string

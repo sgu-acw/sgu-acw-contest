@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clipboard,
   Download,
   FileText,
   FileUp,
@@ -22,6 +23,7 @@ import {
   LogIn,
   LogOut,
   Moon,
+  QrCode,
   RefreshCw,
   RotateCw,
   ShieldCheck,
@@ -85,6 +87,18 @@ const error = ref('')
 const notice = ref('')
 
 const policy = ref<PolicyBundle | null>(null)
+const contestTime = computed(() => {
+  if (!policy.value) return null
+  const start = Date.parse(policy.value.start_at)
+  const end = Date.parse(policy.value.end_at)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null
+  if (now.value >= end) return { label: '比赛已结束', remaining: '' }
+  const upcoming = now.value < start
+  const remaining = Math.ceil(((upcoming ? start : end) - now.value) / 1000) * 1000
+  return { label: upcoming ? '距开赛' : '距结束', remaining: fmtDuration(remaining) }
+})
+const copyingPassword = ref(false)
+const copyNotice = ref<{ message: string; error: boolean } | null>(null)
 const consentChecked = ref(false)
 const consentAcceptedAt = ref<string | null>(null)
 const resumable = ref<ResumableSessionInfo | null>(null)
@@ -368,20 +382,36 @@ async function runPrecheck() {
   }
 }
 
-async function loginWithWorkshop() {
-  if (!bridge || !consentAcceptedAt.value) return
+async function loginWithWorkshop(loginMethod?: 'qr') {
+  if (!bridge || !consentAcceptedAt.value || busy.value) return
   busy.value = true
   error.value = ''
   try {
     runtime.value = await bridge.bindAssistedOAuth({
       consentAcceptedAt: consentAcceptedAt.value,
       resumeSessionId: resumable.value?.session_id,
+      loginMethod,
     })
     await runPrecheck()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '登录失败，请确认你是本队队长后重试'
   } finally {
     busy.value = false
+  }
+}
+
+async function copyContestPassword() {
+  if (!bridge || !runtime.value?.can_copy_contest_password || copyingPassword.value) return
+  copyingPassword.value = true
+  copyNotice.value = null
+  try {
+    await bridge.copyContestPassword()
+    copyNotice.value = { message: '牛客参赛密码已复制', error: false }
+  } catch (err) {
+    const message = err instanceof Error ? err.message.split('Error: ').pop() : undefined
+    copyNotice.value = { message: message || '复制失败，请重试', error: true }
+  } finally {
+    copyingPassword.value = false
   }
 }
 
@@ -627,7 +657,23 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 右侧：摘要与凭证 / 主题 / 结束比赛 -->
-        <div class="titlebar-no-drag flex items-center gap-1.5">
+        <div class="titlebar-no-drag flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <div v-if="contestTime" class="flex items-center gap-1 px-1 text-xs">
+            <span class="text-muted-foreground">{{ contestTime.label }}</span>
+            <span v-if="contestTime.remaining" class="font-mono font-semibold tabular-nums">{{ contestTime.remaining }}</span>
+          </div>
+          <button
+            v-if="runtime.can_copy_contest_password"
+            type="button"
+            class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs hover:bg-accent disabled:opacity-50"
+            :disabled="copyingPassword"
+            aria-label="复制牛客参赛密码"
+            title="复制牛客参赛密码"
+            @click="copyContestPassword"
+          >
+            <Clipboard class="h-3.5 w-3.5" />
+            <span class="hidden md:inline">复制密码</span>
+          </button>
           <button
             type="button"
             class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent"
@@ -655,6 +701,10 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </header>
+      <div v-if="copyNotice" class="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1 text-xs" :class="copyNotice.error && 'text-destructive'">
+        <span :role="copyNotice.error ? 'alert' : 'status'">{{ copyNotice.message }}</span>
+        <button type="button" class="p-1" aria-label="关闭复制提示" @click="copyNotice = null"><X class="h-3.5 w-3.5" /></button>
+      </div>
 
       <!-- 红灯顶部警示条（非阻塞，不打断下方提交代码） -->
       <div
@@ -939,8 +989,8 @@ onBeforeUnmount(() => {
 
         <!-- 步骤 1：自动发现比赛 -->
         <section v-if="!policy" class="space-y-5">
-          <div class="flex items-end justify-between gap-2">
-            <div>
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
               <h1 class="text-xl font-semibold tracking-tight">选择今天参加的比赛</h1>
               <p class="mt-1 text-sm text-muted-foreground">
                 选好比赛后完成队长登录和环境检查，即可在客户端内置浏览器直接进入牛客做题。
@@ -948,11 +998,11 @@ onBeforeUnmount(() => {
             </div>
             <button
               type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              class="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-background px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
               :disabled="loadingContests"
               @click="refreshContestList"
             >
-              <RefreshCw class="h-3.5 w-3.5" :class="loadingContests && 'animate-spin'" />
+              <RefreshCw class="h-3.5 w-3.5 shrink-0" :class="loadingContests && 'animate-spin'" />
               刷新
             </button>
           </div>
@@ -1190,11 +1240,20 @@ onBeforeUnmount(() => {
               type="button"
               class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               :disabled="busy"
-              @click="loginWithWorkshop"
+              @click="loginWithWorkshop()"
             >
               <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
               <LogIn v-else class="h-4 w-4" />
               {{ busy ? '正在等待浏览器完成授权…' : '使用工作坊账号登录' }}
+            </button>
+            <button
+              type="button"
+              class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-border px-4 text-sm font-medium hover:bg-accent disabled:opacity-50"
+              :disabled="busy"
+              @click="loginWithWorkshop('qr')"
+            >
+              <QrCode class="h-4 w-4" />
+              用工作坊手机扫码登录
             </button>
             <p class="text-center text-xs text-muted-foreground">
               每支队伍仅需队长在一台电脑登录；客户端不会接触你的密码。

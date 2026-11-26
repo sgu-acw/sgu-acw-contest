@@ -41,6 +41,7 @@ class ForbiddenAppRuleIn(BaseModel):
 class ContestCreate(BaseModel):
     slug: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]{1,63}$")
     title: str = Field(min_length=1, max_length=128)
+    contest_password: str = Field(default="", max_length=128)
     start_at: datetime
     end_at: datetime
     mode: Literal["assisted", "standalone"] = "assisted"
@@ -63,6 +64,7 @@ class ContestCreate(BaseModel):
 
 class ContestUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=128)
+    contest_password: str | None = Field(default=None, max_length=128)
     start_at: datetime | None = None
     end_at: datetime | None = None
     mode: Literal["assisted", "standalone"] | None = None

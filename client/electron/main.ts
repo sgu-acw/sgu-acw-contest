@@ -15,6 +15,7 @@ import {
   BrowserWindow,
   Notification,
   app,
+  clipboard,
   dialog,
   ipcMain,
   nativeTheme,
@@ -39,7 +40,7 @@ import { SilentScreenshotScheduler } from './screenshot.js'
 import { ContestSyncEngine, type RemoteClientCommand, type RemotePollResult } from './sync-engine.js'
 import { scanVisibleWindows } from './window-detector.js'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
+const appDirectory = typeof __dirname === 'string' ? __dirname : dirname(fileURLToPath(import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
 let runtimeFrame: WebFrameMain | null = null
@@ -180,6 +181,7 @@ function buildRuntimeSnapshot() {
       offline_since: null,
       loaded_policy: loadedEnvelope?.policy ?? null,
       session: null,
+      can_copy_contest_password: false,
       client_mono_ms: 0,
       latest_scan: latestScan,
       sync: null,
@@ -207,6 +209,7 @@ function buildRuntimeSnapshot() {
     offline_since: offlineSince,
     loaded_policy: loadedEnvelope?.policy ?? st.signed_policy.policy,
     session: st.session,
+    can_copy_contest_password: sessionActive && Boolean(st.session_token),
     client_mono_ms: presenceTracker.getTotalMonoMs(),
     latest_scan: latestScan,
     sync: syncEngine?.getSnapshot() ?? null,
@@ -225,8 +228,14 @@ function buildRuntimeSnapshot() {
 
 function pushRuntimeState() {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isCrashed()) return
-  if (!runtimeFrame || runtimeFrame.isDestroyed()) return
-  runtimeFrame.send('session:state-updated', buildRuntimeSnapshot())
+  if (!runtimeFrame || runtimeFrame !== mainWindow.webContents.mainFrame) return
+  if (typeof runtimeFrame.isDestroyed === 'function' && runtimeFrame.isDestroyed()) return
+  const snapshot = buildRuntimeSnapshot()
+  try {
+    runtimeFrame.send('session:state-updated', snapshot)
+  } catch {
+    runtimeFrame = null
+  }
 }
 
 function stopMonitoringLoops() {
@@ -464,6 +473,30 @@ async function finalizeSessionAndExit(reason: string) {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('session:copy-contest-password', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== runtimeFrame) {
+      throw new Error('请在比赛客户端内复制参赛密码')
+    }
+    const store = auditStore
+    const state = store?.getState()
+    if (!sessionActive || !state?.session_token) throw new Error('请先使用工作坊账号登录')
+    const apiBase = state.signed_policy.policy.server_policy.api_base_url.replace(/\/+$/, '')
+    const sessionId = encodeURIComponent(state.session.session_id)
+    const response = await fetch(`${apiBase}/api/client/sessions/${sessionId}/contest-password`, {
+      headers: { Authorization: `Bearer ${state.session_token}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8_000),
+    }).catch(() => { throw new Error('无法连接比赛服务器，请联网后再复制') })
+    const result = (await response.json()) as { contest_password?: string; detail?: string }
+    if (!response.ok || !result.contest_password) {
+      throw new Error(result.detail || '无法获取牛客参赛密码')
+    }
+    if (!sessionActive || auditStore !== store || event.senderFrame !== runtimeFrame) {
+      throw new Error('参赛会话已切换，请重试')
+    }
+    clipboard.writeText(result.contest_password)
+  })
+
   ipcMain.handle('policy:list-public', async (_e, args: { apiBaseUrl: string }) => {
     const base = args.apiBaseUrl.trim().replace(/\/+$/, '')
     const controller = new AbortController()
@@ -545,6 +578,7 @@ function registerIpcHandlers() {
       args: {
         consentAcceptedAt: string
         resumeSessionId?: string
+        loginMethod?: 'qr'
         devStudentId?: string
         devDisplayName?: string
       },
@@ -576,6 +610,7 @@ function registerIpcHandlers() {
           workshopPublicUrl: cfg.workshop_public_url,
           clientId: cfg.client_oauth_client_id,
           scopes: cfg.scopes,
+          loginMethod: args.loginMethod,
         })
         oauthCode = oauth.code
         oauthRedirectUri = oauth.redirectUri
@@ -971,15 +1006,15 @@ function createWindow() {
         }
       : {}),
     webPreferences: {
-      preload: join(__dirname, 'preload.cjs'),
+      preload: join(appDirectory, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   })
 
-  mainWindow.webContents.on('did-start-navigation', (event) => {
-    if (event.isMainFrame && !event.isSameDocument) runtimeFrame = null
+  mainWindow.webContents.on('did-start-navigation', (event, _url, isInPlace, isMainFrame) => {
+    if ((event.isMainFrame ?? isMainFrame) && !(event.isSameDocument ?? isInPlace)) runtimeFrame = null
   })
   mainWindow.webContents.on('render-process-gone', () => { runtimeFrame = null })
   mainWindow.on('closed', () => {
@@ -991,7 +1026,7 @@ function createWindow() {
   if (devUrl) {
     void mainWindow.loadURL(devUrl)
   } else {
-    void mainWindow.loadFile(join(__dirname, '../dist/index.html'))
+    void mainWindow.loadFile(join(appDirectory, '../dist/index.html'))
   }
 
   // 软限制退出提醒：不强制拦截系统，但弹出明确提示并写入审计链

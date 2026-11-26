@@ -10,7 +10,7 @@ import json
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlmodel import Session, select
 
 from ..config import get_settings
@@ -202,6 +202,23 @@ def bind_client_session(
         "last_chain_head_hash": GENESIS_HASH,
         "signed_policy": build_signed_policy(contest),
     }
+
+
+@router.get("/sessions/{session_id}/contest-password")
+def read_contest_password(
+    response: Response,
+    session: ContestSession = Depends(require_client_session),
+    db: Session = Depends(get_session),
+) -> dict[str, str]:
+    contest = db.get(Contest, session.contest_id)
+    if session.status != "active" or session.machine_released or session.ended_at is not None:
+        raise HTTPException(status_code=403, detail="参赛会话已失效，请重新登录")
+    if contest is None or utcnow() >= as_utc(contest.end_at):
+        raise HTTPException(status_code=409, detail="比赛已结束")
+    if not contest.contest_password:
+        raise HTTPException(status_code=404, detail="监考员尚未设置牛客参赛密码")
+    response.headers["Cache-Control"] = "no-store"
+    return {"contest_password": contest.contest_password}
 
 
 def _take_pending_commands(db: Session, session_id: str) -> list[dict]:
