@@ -130,6 +130,12 @@ let blockedBannerTimer: number | undefined
 
 const runtime = ref<ClientRuntimeSnapshot | null>(null)
 let unsub: (() => void) | null = null
+let unsubscribeQr: (() => void) | undefined
+const qrLoginActive = ref(false)
+const workshopQr = ref<{ image: string; expiresAt: number } | null>(null)
+const qrSeconds = computed(() => workshopQr.value
+  ? Math.max(0, Math.ceil((workshopQr.value.expiresAt - now.value) / 1000))
+  : 0)
 
 const isRunning = computed(() => Boolean(runtime.value?.active && runtime.value?.session))
 const inBrowserMode = computed(() => Boolean(isRunning.value && runtime.value?.in_browser))
@@ -385,6 +391,8 @@ async function runPrecheck() {
 async function loginWithWorkshop(loginMethod?: 'qr') {
   if (!bridge || !consentAcceptedAt.value || busy.value) return
   busy.value = true
+  qrLoginActive.value = loginMethod === 'qr'
+  workshopQr.value = null
   error.value = ''
   try {
     runtime.value = await bridge.bindAssistedOAuth({
@@ -394,8 +402,13 @@ async function loginWithWorkshop(loginMethod?: 'qr') {
     })
     await runPrecheck()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '登录失败，请确认你是本队队长后重试'
+    const message = err instanceof Error ? err.message.split('Error: ').pop() : undefined
+    if (message !== '已取消扫码登录') {
+      error.value = message || '登录失败，请确认你是本队队长后重试'
+    }
   } finally {
+    qrLoginActive.value = false
+    workshopQr.value = null
     busy.value = false
   }
 }
@@ -534,6 +547,13 @@ onMounted(async () => {
   unsub = bridge.onStateUpdate((next) => {
     runtime.value = next
   })
+  unsubscribeQr = bridge.onWorkshopQr(({ svg, expiresAt }) => {
+    if (!qrLoginActive.value) return
+    workshopQr.value = {
+      image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+      expiresAt: Date.parse(expiresAt),
+    }
+  })
   runtime.value = await bridge.getRuntimeState()
   if (runtime.value?.loaded_policy) {
     policy.value = runtime.value.loaded_policy
@@ -559,6 +579,8 @@ onBeforeUnmount(() => {
   contestListRequest++
   window.clearInterval(contestClock)
   unsub?.()
+  unsubscribeQr?.()
+  if (qrLoginActive.value) void bridge?.cancelWorkshopQr()
   chromeObserver?.disconnect()
   window.clearTimeout(blockedBannerTimer)
 })
@@ -1214,6 +1236,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              :disabled="busy"
               @click="consentAcceptedAt = null"
             >
               <ArrowLeft class="h-3.5 w-3.5" />
@@ -1226,7 +1249,7 @@ onBeforeUnmount(() => {
               {{
                 useOfflineMode
                   ? '全程无需联网，比赛结束后在「本场摘要」导出凭证提交给监考老师即可。'
-                  : '点击下方按钮将打开浏览器，使用工作坊账号验证队长身份。'
+                  : '用工作坊账号扫码登录并验证队长身份。'
               }}
             </p>
           </div>
@@ -1238,22 +1261,39 @@ onBeforeUnmount(() => {
           <div v-if="!useOfflineMode" class="space-y-4 rounded-lg border border-border bg-card p-6">
             <button
               type="button"
-              class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               :disabled="busy"
-              @click="loginWithWorkshop()"
+              @click="loginWithWorkshop('qr')"
             >
-              <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-              <LogIn v-else class="h-4 w-4" />
-              {{ busy ? '正在等待浏览器完成授权…' : '使用工作坊账号登录' }}
+              <Loader2 v-if="qrLoginActive && !workshopQr" class="h-4 w-4 animate-spin" />
+              <QrCode v-else class="h-4 w-4" />
+              用工作坊账号扫码登录
             </button>
+            <div v-if="workshopQr" class="space-y-3 rounded-md border border-border p-4 text-center">
+              <p class="text-sm font-medium">在手机工作坊「个人中心」打开扫码并确认登录</p>
+              <div v-if="qrSeconds > 0" class="inline-flex rounded-sm bg-white p-3">
+                <img :src="workshopQr.image" alt="工作坊账号登录二维码" class="h-40 w-40" />
+              </div>
+              <p class="text-xs text-muted-foreground">
+                {{ qrSeconds > 0 ? `等待确认 · 剩余 ${qrSeconds} 秒` : '二维码已过期' }}
+              </p>
+              <button
+                type="button"
+                class="rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+                @click="bridge?.cancelWorkshopQr()"
+              >
+                取消扫码登录
+              </button>
+            </div>
             <button
               type="button"
               class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-border px-4 text-sm font-medium hover:bg-accent disabled:opacity-50"
               :disabled="busy"
-              @click="loginWithWorkshop('qr')"
+              @click="loginWithWorkshop()"
             >
-              <QrCode class="h-4 w-4" />
-              用工作坊手机扫码登录
+              <Loader2 v-if="busy && !qrLoginActive" class="h-4 w-4 animate-spin" />
+              <LogIn v-else class="h-4 w-4" />
+              {{ busy && !qrLoginActive ? '正在等待浏览器完成授权…' : '用浏览器登录工作坊' }}
             </button>
             <p class="text-center text-xs text-muted-foreground">
               每支队伍仅需队长在一台电脑登录；客户端不会接触你的密码。

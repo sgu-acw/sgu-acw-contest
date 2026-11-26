@@ -23,7 +23,6 @@ export async function runWorkshopOAuthLoopback(params: {
   workshopPublicUrl: string
   clientId: string
   scopes?: string
-  loginMethod?: 'qr'
   timeoutMs?: number
 }): Promise<LoopbackOAuthResult> {
   const codeVerifier = base64url(randomBytes(48))
@@ -89,7 +88,6 @@ export async function runWorkshopOAuthLoopback(params: {
         code_challenge_method: 'S256',
       })
       query.delete('response_type_unused')
-      if (params.loginMethod === 'qr') query.set('login_method', 'qr')
       const authUrl = `${params.workshopPublicUrl.replace(/\/+$/, '')}/oauth/authorize?${query.toString()}`
       timer = setTimeout(() => {
         cleanup()

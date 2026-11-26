@@ -18,6 +18,12 @@ const api = {
     devStudentId?: string
     devDisplayName?: string
   }) => ipcRenderer.invoke('session:bind-assisted', payload),
+  cancelWorkshopQr: () => ipcRenderer.invoke('session:cancel-workshop-qr'),
+  onWorkshopQr: (listener: (qr: { svg: string; expiresAt: string }) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, qr: { svg: string; expiresAt: string }) => listener(qr)
+    ipcRenderer.on('session:workshop-qr', wrapped)
+    return () => ipcRenderer.removeListener('session:workshop-qr', wrapped)
+  },
   copyContestPassword: () => ipcRenderer.invoke('session:copy-contest-password'),
   startStandalone: (payload: {
     teamCode: string

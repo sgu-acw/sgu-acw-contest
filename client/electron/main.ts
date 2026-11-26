@@ -35,6 +35,7 @@ import {
 import { LocalAuditStore, type PersistedSessionState } from './audit-store.js'
 import { RestrictedContestBrowser, type ContestBrowserState } from './contest-browser.js'
 import { runWorkshopOAuthLoopback } from './oauth-loopback.js'
+import { runWorkshopOAuthQr } from './oauth-qr.js'
 import { MonotonicPresenceTracker } from './presence.js'
 import { SilentScreenshotScheduler } from './screenshot.js'
 import { ContestSyncEngine, type RemoteClientCommand, type RemotePollResult } from './sync-engine.js'
@@ -46,6 +47,7 @@ let mainWindow: BrowserWindow | null = null
 let runtimeFrame: WebFrameMain | null = null
 let contestBrowser: RestrictedContestBrowser | null = null
 let allowForceClose = false
+let pendingQrLogin: AbortController | null = null
 
 // 当前加载的已验签策略
 let loadedEnvelope: SignedPolicyEnvelope | null = null
@@ -574,7 +576,7 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'session:bind-assisted',
     async (
-      _e,
+      event,
       args: {
         consentAcceptedAt: string
         resumeSessionId?: string
@@ -596,7 +598,9 @@ function registerIpcHandlers() {
       let oauthClientId: string | undefined
 
       if (!args.devStudentId) {
-        const cfgResp = await fetch(`${apiBase}/api/auth/oauth/config`)
+        const cfgResp = await fetch(`${apiBase}/api/auth/oauth/config`, {
+          signal: AbortSignal.timeout(10_000),
+        })
         if (!cfgResp.ok) throw new Error(`无法连接监考服务端获取 OAuth 配置（${cfgResp.status}）`)
         const cfg = (await cfgResp.json()) as {
           workshop_public_url: string
@@ -606,12 +610,37 @@ function registerIpcHandlers() {
         if (!cfg.client_oauth_client_id) {
           throw new Error('监考服务端未配置工作坊 OAuth client_id')
         }
-        const oauth = await runWorkshopOAuthLoopback({
+        const options = {
           workshopPublicUrl: cfg.workshop_public_url,
           clientId: cfg.client_oauth_client_id,
           scopes: cfg.scopes,
-          loginMethod: args.loginMethod,
-        })
+        }
+        const oauth = args.loginMethod === 'qr'
+          ? await (async () => {
+              const frame = event.senderFrame
+              if (pendingQrLogin || !frame || frame !== runtimeFrame) {
+                throw new Error('当前无法开始扫码登录')
+              }
+              const request = new AbortController()
+              pendingQrLogin = request
+              try {
+                const result = await runWorkshopOAuthQr({
+                  ...options,
+                  signal: request.signal,
+                  onQr: (qr) => {
+                    if (frame !== runtimeFrame) throw new Error('登录页面已关闭')
+                    frame.send('session:workshop-qr', qr)
+                  },
+                })
+                if (frame !== runtimeFrame || request.signal.aborted) {
+                  throw new Error('已取消扫码登录')
+                }
+                return result
+              } finally {
+                pendingQrLogin = null
+              }
+            })()
+          : await runWorkshopOAuthLoopback(options)
         oauthCode = oauth.code
         oauthRedirectUri = oauth.redirectUri
         oauthCodeVerifier = oauth.codeVerifier
@@ -705,6 +734,11 @@ function registerIpcHandlers() {
       return buildRuntimeSnapshot()
     },
   )
+
+  ipcMain.handle('session:cancel-workshop-qr', (event) => {
+    if (event.senderFrame !== runtimeFrame || !pendingQrLogin) return
+    pendingQrLogin.abort()
+  })
 
   ipcMain.handle(
     'session:start-standalone',
@@ -1014,10 +1048,14 @@ function createWindow() {
   })
 
   mainWindow.webContents.on('did-start-navigation', (event, _url, isInPlace, isMainFrame) => {
-    if ((event.isMainFrame ?? isMainFrame) && !(event.isSameDocument ?? isInPlace)) runtimeFrame = null
+    if ((event.isMainFrame ?? isMainFrame) && !(event.isSameDocument ?? isInPlace)) {
+      runtimeFrame = null
+      pendingQrLogin?.abort()
+    }
   })
   mainWindow.webContents.on('render-process-gone', () => { runtimeFrame = null })
   mainWindow.on('closed', () => {
+    pendingQrLogin?.abort()
     runtimeFrame = null
     mainWindow = null
   })
