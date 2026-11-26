@@ -52,9 +52,21 @@ def _validated_contest_url(url: str) -> str:
 
 def _resolved_browser_policy(contest: Contest) -> dict[str, Any]:
     raw = json.loads(contest.browser_config_json or "{}")
-    if isinstance(raw, dict) and raw.get("contest_url"):
-        return raw
-    return build_default_browser_policy()
+    policy = raw if isinstance(raw, dict) and raw.get("contest_url") else build_default_browser_policy()
+    for field in ("navigation_allowlist", "auth_allowlist"):
+        rules = policy.get(field, [])
+        nowcoder_rule = next(
+            (rule for rule in rules if rule.get("host") == "www.nowcoder.com"),
+            None,
+        )
+        if nowcoder_rule is None:
+            rules.append({"host": "www.nowcoder.com", "path_prefixes": ["/completeness"]})
+        else:
+            prefixes = nowcoder_rule.setdefault("path_prefixes", [])
+            if "/completeness" not in prefixes:
+                prefixes.append("/completeness")
+        policy[field] = rules
+    return policy
 
 
 def build_signed_policy(contest: Contest) -> dict[str, Any]:

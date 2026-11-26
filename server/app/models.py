@@ -43,7 +43,7 @@ def build_default_browser_policy(contest_url: str = DEFAULT_CONTEST_URL) -> dict
         {"host": "ac.nowcoder.com", "path_prefixes": ac_prefixes},
         {
             "host": "www.nowcoder.com",
-            "path_prefixes": ["/login", "/oauth", "/passport", "/nccommon"],
+            "path_prefixes": ["/login", "/oauth", "/passport", "/nccommon", "/completeness"],
         },
     ]
     if host not in {"ac.nowcoder.com", "www.nowcoder.com"}:
@@ -56,7 +56,10 @@ def build_default_browser_policy(contest_url: str = DEFAULT_CONTEST_URL) -> dict
         "navigation_allowlist": nav_rules,
         "auth_allowlist": [
             {"host": "ac.nowcoder.com", "path_prefixes": ["/login", "/register", "/oauth"]},
-            {"host": "www.nowcoder.com", "path_prefixes": ["/login", "/oauth", "/passport"]},
+            {
+                "host": "www.nowcoder.com",
+                "path_prefixes": ["/login", "/oauth", "/passport", "/completeness"],
+            },
             {"host": "passport.nowcoder.com", "path_prefixes": ["/"]},
             {
                 "host": "open.weixin.qq.com",

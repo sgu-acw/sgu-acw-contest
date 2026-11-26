@@ -141,6 +141,15 @@ def test_signed_policy_and_emergency_pin(client, proctor_headers):
     assert ok2 is False
 
 
+def test_nowcoder_completeness_callback_is_in_navigation_and_auth_policy(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    browser = client.get(f"/api/contests/{contest['slug']}/policy").json()["policy"]["browser"]
+
+    for field in ("navigation_allowlist", "auth_allowlist"):
+        rule = next(item for item in browser[field] if item["host"] == "www.nowcoder.com")
+        assert "/completeness" in rule["path_prefixes"]
+
+
 def test_finished_contests_leave_discovery_and_remain_manageable(client, proctor_headers):
     active = _create_sample_contest(client, proctor_headers, slug="active")
     future = _create_sample_contest(client, proctor_headers, slug="future")
@@ -224,7 +233,10 @@ def test_contest_partial_update_validates_effective_times_and_preserves_policy(
     assert updated["title"] == "校赛决赛"
     for field in ("start_at", "end_at", "mode", "screenshot", "public_key_pem", "has_unlock_pin"):
         assert updated[field] == contest[field]
-    assert updated["browser"]["auth_allowlist"] == rules
+    assert {rule["host"] for rule in updated["browser"]["auth_allowlist"]} == {
+        "auth.example.org",
+        "www.nowcoder.com",
+    }
     nav_paths = updated["browser"]["navigation_allowlist"][0]["path_prefixes"]
     assert "/acm/contest/200" in nav_paths and "/acm/contest/100" not in nav_paths
 

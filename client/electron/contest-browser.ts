@@ -26,11 +26,14 @@ const DEFAULT_BROWSER_POLICY: BrowserPolicy = {
   contest_url: 'https://ac.nowcoder.com/acm/contest/vip-index',
   navigation_allowlist: [
     { host: 'ac.nowcoder.com', path_prefixes: ['/acm/contest/', '/acm-heavy/', '/login', '/register'] },
-    { host: 'www.nowcoder.com', path_prefixes: ['/login', '/oauth', '/passport', '/nccommon'] },
+    {
+      host: 'www.nowcoder.com',
+      path_prefixes: ['/login', '/oauth', '/passport', '/nccommon', '/completeness'],
+    },
   ],
   auth_allowlist: [
     { host: 'ac.nowcoder.com', path_prefixes: ['/login', '/register', '/oauth'] },
-    { host: 'www.nowcoder.com', path_prefixes: ['/login', '/oauth', '/passport'] },
+    { host: 'www.nowcoder.com', path_prefixes: ['/login', '/oauth', '/passport', '/completeness'] },
     { host: 'passport.nowcoder.com', path_prefixes: ['/'] },
     { host: 'open.weixin.qq.com', path_prefixes: ['/connect/qrconnect', '/connect/oauth2'] },
     { host: 'graph.qq.com', path_prefixes: ['/oauth2.0/'] },
