@@ -5,14 +5,12 @@ import {
   AlertTriangle,
   Camera,
   Check,
-  Clock,
   Eye,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
   Unlock,
-  UserPlus,
   X,
 } from 'lucide-vue-next'
 import { screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
@@ -43,7 +41,6 @@ const emit = defineEmits<{
 
 const overview = ref<MonitorOverview | null>(null)
 const loading = ref(false)
-const lastLoadedAt = ref<string | null>(null)
 const error = ref('')
 const notice = ref('')
 const capturingSid = ref<string | null>(null)
@@ -60,38 +57,28 @@ const selectedSessionId = ref<string | null>(null)
 const selectedInitialTab = ref<'windows' | 'timeline' | 'screenshots' | 'presence'>('windows')
 let timer: number | undefined
 
-const contestTiming = computed(() => {
-  const c = overview.value?.contest
-  if (!c?.start_at || !c?.end_at) return null
-  const start = Date.parse(c.start_at)
-  const end = Date.parse(c.end_at)
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (props.now >= end) {
-    return { phase: 'ended' as const, label: '已结束', countdownLabel: '', countdown: '' }
-  }
-  if (props.now < start) {
-    return {
-      phase: 'upcoming' as const,
-      label: '即将开始',
-      countdownLabel: '距开赛',
-      countdown: formatCountdownMs(start - props.now),
-    }
-  }
-  return {
-    phase: 'running' as const,
-    label: '进行中',
-    countdownLabel: '距结束',
-    countdown: formatCountdownMs(end - props.now),
-  }
-})
-
-const screenshotBadgeText = computed(() => {
+const contestMetaLine = computed(() => {
   const c = overview.value?.contest
   if (!c) return ''
-  if (c.mode === 'standalone') return '离线单机'
-  if (!c.screenshot?.enabled) return '仅手动抓拍'
-  const { min, max } = screenshotDelayRange(c.screenshot)
-  return `定时抓拍 ${min === max ? min : `${min}–${max}`}s`
+  const parts: string[] = []
+  if (c.start_at && c.end_at) {
+    const start = Date.parse(c.start_at)
+    const end = Date.parse(c.end_at)
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      if (props.now >= end) parts.push('已结束')
+      else if (props.now < start) parts.push(`即将开始 · 距开赛 ${formatCountdownMs(start - props.now)}`)
+      else parts.push(`进行中 · 距结束 ${formatCountdownMs(end - props.now)}`)
+    }
+  }
+  if (c.mode === 'standalone') {
+    parts.push('离线单机')
+  } else if (c.screenshot?.enabled) {
+    const { min, max } = screenshotDelayRange(c.screenshot)
+    parts.push(`定时抓拍 ${min === max ? min : `${min}–${max}`}s`)
+  } else {
+    parts.push('手动抓拍')
+  }
+  return parts.join(' · ')
 })
 
 const hasAutoRegistered = computed(() =>
@@ -205,7 +192,6 @@ async function load(silent = false) {
   error.value = ''
   try {
     overview.value = await dashboardApi.overview(props.contestSlug)
-    lastLoadedAt.value = new Date().toISOString()
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '加载监考总览失败'
   } finally {
@@ -224,9 +210,9 @@ async function toggleContestFlag(field: 'allow_unregistered_participants' | 'all
     emit('contest-updated', updated)
     await load(true)
     if (field === 'allow_unregistered_participants') {
-      flash(next ? '已开启「允许所有未录入人员参加」，工作坊账号可直接登录参赛。' : '已关闭开放准入，仅限已录入名单的队长登录。')
+      flash(next ? '已开启「允许所有未录入人员参加」' : '已关闭「允许所有未录入人员参加」')
     } else {
-      flash(next ? '已开启全场赛前检查豁免。' : '已关闭全场赛前检查豁免。')
+      flash(next ? '已开启全场赛前检查豁免' : '已关闭全场赛前检查豁免')
     }
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '更新赛事策略失败'
@@ -260,7 +246,7 @@ async function triggerScreenshotAll() {
   error.value = ''
   try {
     const res = await dashboardApi.requestScreenshotAll(props.contestSlug)
-    flash(`已向 ${res.queued_count} 台在线参赛设备下发实时抓拍指令，画面将在数秒内陆续回传。`)
+    flash(`已向 ${res.queued_count} 台在线参赛设备下发实时抓拍指令。`)
     window.setTimeout(() => {
       void load(true)
     }, 5000)
@@ -295,32 +281,17 @@ async function releaseMachine(sessionId: string, teamCode: string) {
   }
 }
 
-function stateBadge(state: string) {
+function stateMeta(state: string) {
   switch (state) {
     case 'online':
-      return { label: '在线', dot: 'bg-emerald-500', cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' }
+      return { label: '在线', dot: 'bg-emerald-500', text: 'text-foreground' }
     case 'stale':
-      return { label: '心跳失联', dot: 'bg-amber-500', cls: 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-400' }
+      return { label: '心跳失联', dot: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-400' }
     case 'exited':
-      return { label: '已退出', dot: 'bg-destructive', cls: 'border-destructive/35 bg-destructive/10 text-destructive' }
+      return { label: '已退出', dot: 'bg-destructive', text: 'text-destructive' }
     default:
-      return { label: '未登录', dot: 'bg-muted-foreground/40', cls: 'border-border bg-muted/40 text-muted-foreground' }
+      return { label: '未登录', dot: 'bg-muted-foreground/40', text: 'text-muted-foreground' }
   }
-}
-
-function rowAccentClass(item: MonitorOverviewItem): string {
-  const s = item.session
-  if (!s) return 'border-l-2 border-l-transparent'
-  if (s.chain_tampered || s.active_violations.length > 0 || s.detector_status === 'ERROR') {
-    return 'border-l-2 border-l-destructive bg-destructive/[0.03]'
-  }
-  if (item.online_state === 'stale' || s.violation_count > 0 || Math.abs(s.presence_drift_ms) >= 120_000) {
-    return 'border-l-2 border-l-amber-500 bg-amber-500/[0.025]'
-  }
-  if (item.online_state === 'online') {
-    return 'border-l-2 border-l-emerald-500/70'
-  }
-  return 'border-l-2 border-l-transparent'
 }
 
 watch(
@@ -346,9 +317,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-4">
     <div v-if="!contestSlug" class="select-none contest-card px-6 py-14 text-center space-y-3">
-      <p class="text-sm font-semibold text-foreground">暂无进行中的监考赛事</p>
+      <p class="text-sm font-medium text-foreground">暂无进行中的监考赛事</p>
       <p class="mx-auto max-w-md text-xs leading-relaxed text-muted-foreground">
-        请先创建赛事并配置准入方式（导入名单或开启「允许所有未录入人员参加」），参赛客户端将自动发现并接入本场赛事。
+        请先创建赛事并导入参赛名单（或开启「允许所有未录入人员参加」），客户端将自动发现并接入本场赛事。
       </p>
       <button type="button" class="contest-button-primary mt-1" @click="emit('go-contests')">
         <Plus class="h-3.5 w-3.5" />
@@ -357,160 +328,118 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <!-- 顶部赛事控制条 -->
-      <section class="contest-card p-4">
-        <div class="flex flex-wrap items-start justify-between gap-4">
-          <div class="min-w-0 space-y-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-base font-semibold tracking-tight text-foreground">
-                {{ overview?.contest.title || contestSlug }}
-              </h2>
-              <span
-                v-if="contestTiming"
-                class="select-none inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium"
-                :class="
-                  contestTiming.phase === 'running'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                    : contestTiming.phase === 'upcoming'
-                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                      : 'border-border bg-muted text-muted-foreground'
-                "
-              >
-                <span
-                  class="h-1.5 w-1.5 rounded-full"
-                  :class="
-                    contestTiming.phase === 'running'
-                      ? 'bg-emerald-500'
-                      : contestTiming.phase === 'upcoming'
-                        ? 'bg-amber-500'
-                        : 'bg-muted-foreground'
-                  "
-                />
-                {{ contestTiming.label }}
-              </span>
-              <span
-                v-if="contestTiming?.countdown"
-                class="select-none inline-flex items-center gap-1 rounded-md bg-muted/70 px-2 py-0.5 font-mono text-xs font-medium text-foreground tabular-nums"
-              >
-                <Clock class="h-3 w-3 text-muted-foreground" />
-                {{ contestTiming.countdownLabel }} {{ contestTiming.countdown }}
-              </span>
-              <span
-                v-if="screenshotBadgeText"
-                class="select-none rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
-              >
-                {{ screenshotBadgeText }}
-              </span>
-            </div>
-
-            <!-- 赛中快捷策略切换胶囊 -->
-            <div v-if="overview" class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                class="inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-50"
-                :class="
-                  overview.contest.allow_unregistered_participants
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                "
-                :disabled="togglingPolicy !== null"
-                title="点击实时切换是否允许未录入名单的工作坊用户直接参赛"
-                @click="toggleContestFlag('allow_unregistered_participants')"
-              >
-                <UserPlus class="h-3.5 w-3.5" />
-                <span>允许未录入人员参加：{{ overview.contest.allow_unregistered_participants ? '已开启' : '已关闭' }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-50"
-                :class="
-                  overview.contest.allow_precheck_bypass
-                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                    : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                "
-                :disabled="togglingPolicy !== null"
-                title="点击实时切换全场赛前受限窗口检查豁免"
-                @click="toggleContestFlag('allow_precheck_bypass')"
-              >
-                <ShieldCheck class="h-3.5 w-3.5" />
-                <span>全场赛前豁免：{{ overview.contest.allow_precheck_bypass ? '已开启' : '已关闭' }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- 右侧操作组 -->
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              class="contest-button h-8"
-              :disabled="capturingAll || !overview?.summary.online"
-              title="向当前所有在线参赛设备同时下发实时抓拍指令"
-              @click="triggerScreenshotAll"
-            >
-              <Camera class="h-3.5 w-3.5" />
-              {{ capturingAll ? '下发中…' : `全员抓拍 (${overview?.summary.online ?? 0})` }}
-            </button>
-
-            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:text-foreground">
-              <input v-model="autoRefresh" type="checkbox" class="rounded border-input accent-primary" />
-              自动刷新
-            </label>
-
-            <button type="button" class="contest-button h-8" @click="load()">
-              <RefreshCw class="h-3.5 w-3.5" :class="loading && 'animate-spin'" />
-              刷新
-            </button>
-          </div>
+      <!-- 简洁标题与操作行 -->
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="min-w-0 space-y-1">
+          <h2 class="text-base font-semibold tracking-tight text-foreground">
+            {{ overview?.contest.title || contestSlug }}
+          </h2>
+          <p v-if="contestMetaLine" class="select-none font-mono text-xs text-muted-foreground tabular-nums">
+            {{ contestMetaLine }}
+          </p>
         </div>
 
-        <p v-if="lastLoadedAt" class="select-none mt-2.5 text-[11px] text-muted-foreground">
-          上次同步：{{ formatRelativeTime(lastLoadedAt, now) }} · 列表默认按风险优先级排序（篡改 / 当前违规 / 失联置顶）
-        </p>
-      </section>
+        <div class="flex flex-wrap items-center gap-2">
+          <label
+            v-if="overview"
+            class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <input
+              type="checkbox"
+              class="rounded border-input accent-primary"
+              :checked="Boolean(overview.contest.allow_unregistered_participants)"
+              :disabled="togglingPolicy !== null"
+              @change="toggleContestFlag('allow_unregistered_participants')"
+            />
+            <span>允许未录入人员参加</span>
+          </label>
+
+          <label
+            v-if="overview"
+            class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <input
+              type="checkbox"
+              class="rounded border-input accent-primary"
+              :checked="Boolean(overview.contest.allow_precheck_bypass)"
+              :disabled="togglingPolicy !== null"
+              @change="toggleContestFlag('allow_precheck_bypass')"
+            />
+            <span>全场豁免</span>
+          </label>
+
+          <button
+            type="button"
+            class="contest-button"
+            :disabled="capturingAll || !overview?.summary.online"
+            title="向当前所有在线设备下发实时抓拍指令"
+            @click="triggerScreenshotAll"
+          >
+            <Camera class="h-3.5 w-3.5" />
+            {{ capturingAll ? '下发中…' : `全员抓拍 (${overview?.summary.online ?? 0})` }}
+          </button>
+
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
+            <input v-model="autoRefresh" type="checkbox" class="rounded border-input accent-primary" />
+            <span>自动刷新</span>
+          </label>
+
+          <button type="button" class="contest-button" @click="load()">
+            <RefreshCw class="h-3.5 w-3.5" :class="loading && 'animate-spin'" />
+            刷新
+          </button>
+        </div>
+      </div>
 
       <div
         v-if="error"
-        class="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-xs text-destructive"
+        class="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
         role="alert"
       >
-        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
+        <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>{{ error }}</span>
       </div>
       <div
         v-if="notice"
-        class="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+        class="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3.5 py-2.5 text-xs text-foreground"
         role="status"
       >
-        <Check class="mt-0.5 h-4 w-4 shrink-0" />
+        <Check class="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
         <span>{{ notice }}</span>
       </div>
 
-      <!-- 可点击筛选的 6 格 KPI 指标卡 -->
+      <!-- 极简 6 格数字筛选卡 -->
       <div v-if="overview" class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         <button
           v-for="card in [
-            { key: 'all', label: '全部参赛', value: overview.summary.total_teams, tone: 'text-foreground' },
-            { key: 'online', label: '当前在线', value: overview.summary.online, tone: 'text-emerald-600 dark:text-emerald-400' },
-            { key: 'violations', label: '存在告警', value: overview.summary.with_violations, tone: 'text-destructive' },
-            { key: 'stale', label: '心跳失联', value: overview.summary.stale, tone: 'text-amber-600 dark:text-amber-400' },
-            { key: 'exited', label: '已退出', value: overview.summary.exited, tone: 'text-destructive/85' },
-            { key: 'unbound', label: '未登录', value: overview.summary.unbound, tone: 'text-muted-foreground' },
+            { key: 'all', label: '全部参赛', value: overview.summary.total_teams, warn: false },
+            { key: 'online', label: '在线', value: overview.summary.online, warn: false },
+            { key: 'violations', label: '存在告警', value: overview.summary.with_violations, warn: overview.summary.with_violations > 0 },
+            { key: 'stale', label: '心跳失联', value: overview.summary.stale, warn: false },
+            { key: 'exited', label: '已退出', value: overview.summary.exited, warn: false },
+            { key: 'unbound', label: '未登录', value: overview.summary.unbound, warn: false },
           ] as const"
           :key="card.key"
           type="button"
-          class="contest-card px-3.5 py-3 text-left transition-all hover:border-foreground/30"
-          :class="stateFilter === card.key ? 'border-foreground ring-1 ring-foreground/40 bg-accent/40' : ''"
+          class="rounded-lg border bg-card px-3.5 py-2.5 text-left transition-colors"
+          :class="
+            stateFilter === card.key
+              ? 'border-foreground'
+              : 'border-border hover:border-foreground/35'
+          "
           @click="stateFilter = stateFilter === card.key && card.key !== 'all' ? 'all' : card.key"
         >
-          <p class="text-[11px] font-medium text-muted-foreground">{{ card.label }}</p>
-          <p class="mt-1 font-mono text-xl font-semibold tabular-nums" :class="card.tone">
+          <p class="text-[11px] text-muted-foreground">{{ card.label }}</p>
+          <p
+            class="mt-1 font-mono text-lg font-semibold tabular-nums"
+            :class="card.warn ? 'text-destructive' : 'text-foreground'"
+          >
             {{ card.value }}
           </p>
         </button>
       </div>
 
-      <!-- 搜索、来源筛选与排序工具条 -->
+      <!-- 搜索与排序行 -->
       <div v-if="overview" class="flex flex-wrap items-center gap-2">
         <label class="relative min-w-[220px] flex-1">
           <span class="sr-only">搜索参赛队伍、选手、主机名或前台进程</span>
@@ -518,7 +447,7 @@ onBeforeUnmount(() => {
           <input
             v-model="searchQuery"
             type="search"
-            placeholder="搜索队号、队名、姓名、学号、主机名或前台进程…"
+            placeholder="搜索队号、队名、姓名、学号或前台进程…"
             class="contest-input pl-8 text-xs"
           />
         </label>
@@ -527,17 +456,17 @@ onBeforeUnmount(() => {
           v-if="hasAutoRegistered"
           v-model="originFilter"
           aria-label="筛选参赛来源"
-          class="contest-input w-auto min-w-[130px] text-xs"
+          class="contest-input w-auto min-w-[120px] text-xs"
         >
           <option value="all">全部来源</option>
           <option value="registered">已录入名单</option>
-          <option value="auto">未录入自由参赛</option>
+          <option value="auto">未录入自动登记</option>
         </select>
 
         <select
           v-model="sortBy"
           aria-label="排序方式"
-          class="contest-input w-auto min-w-[130px] text-xs"
+          class="contest-input w-auto min-w-[120px] text-xs"
         >
           <option value="risk">风险优先</option>
           <option value="team_code">按队号排序</option>
@@ -552,33 +481,28 @@ onBeforeUnmount(() => {
           @click="resetFilters"
         >
           <X class="h-3.5 w-3.5" />
-          重置筛选
+          重置
         </button>
-
-        <span class="select-none ml-auto text-xs text-muted-foreground">
-          显示 <strong class="font-mono text-foreground">{{ filteredItems.length }}</strong> / {{ overview.items.length }}
-        </span>
       </div>
 
-      <!-- 实时机位监考表 -->
+      <!-- 极简实时监考表（无多余色条与堆砌徽章） -->
       <div v-if="overview" class="contest-card overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="border-b border-border/80 bg-muted/40 text-muted-foreground">
+          <thead class="border-b border-border bg-muted/30 text-muted-foreground">
             <tr>
               <th class="px-4 py-2.5 font-medium">队伍 / 参赛者</th>
               <th class="px-4 py-2.5 font-medium">状态 / 设备</th>
-              <th class="px-4 py-2.5 font-medium">双轨在场时长</th>
-              <th class="px-4 py-2.5 font-medium">桌面窗口与告警</th>
+              <th class="px-4 py-2.5 font-medium">在场时长</th>
+              <th class="px-4 py-2.5 font-medium">前台窗口与告警</th>
               <th class="px-4 py-2.5 font-medium">截图 / 日志</th>
               <th class="px-4 py-2.5 text-right font-medium">操作</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-border/60">
+          <tbody class="divide-y divide-border/70">
             <tr
               v-for="item in filteredItems"
               :key="item.team_code"
-              class="transition-colors hover:bg-muted/30"
-              :class="rowAccentClass(item)"
+              class="transition-colors hover:bg-muted/25"
             >
               <td class="px-4 py-3">
                 <div class="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
@@ -586,9 +510,9 @@ onBeforeUnmount(() => {
                   <span>{{ item.team_name }}</span>
                   <span
                     v-if="item.is_auto_registered"
-                    class="select-none rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300"
+                    class="select-none text-[10px] font-normal text-muted-foreground"
                   >
-                    未录入
+                    · 未录入
                   </span>
                 </div>
                 <div class="mt-0.5 text-[11px] text-muted-foreground">
@@ -597,22 +521,19 @@ onBeforeUnmount(() => {
               </td>
 
               <td class="px-4 py-3">
-                <div class="flex items-center gap-1.5">
-                  <span
-                    class="select-none inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium"
-                    :class="stateBadge(item.online_state).cls"
-                  >
-                    <span class="h-1.5 w-1.5 rounded-full" :class="stateBadge(item.online_state).dot" />
-                    {{ stateBadge(item.online_state).label }}
+                <div class="flex items-center gap-2">
+                  <span class="select-none inline-flex items-center gap-1.5 font-medium" :class="stateMeta(item.online_state).text">
+                    <span class="h-1.5 w-1.5 rounded-full" :class="stateMeta(item.online_state).dot" />
+                    {{ stateMeta(item.online_state).label }}
                   </span>
                   <span
                     v-if="item.session?.last_heartbeat_at"
-                    class="select-none text-[10px] text-muted-foreground"
+                    class="select-none text-[11px] text-muted-foreground"
                   >
                     {{ formatRelativeTime(item.session.last_heartbeat_at, now) }}
                   </span>
                 </div>
-                <p v-if="item.session" class="mt-1 font-mono text-[11px] text-muted-foreground">
+                <p v-if="item.session" class="mt-0.5 font-mono text-[11px] text-muted-foreground">
                   {{ item.session.platform }} · {{ item.session.hostname || item.session.machine_id.slice(0, 8) }}
                 </p>
               </td>
@@ -620,67 +541,66 @@ onBeforeUnmount(() => {
               <td class="px-4 py-3 font-mono tabular-nums">
                 <template v-if="item.session">
                   <div class="text-foreground">本机 {{ formatDurationMs(item.session.client_mono_ms) }}</div>
-                  <div class="text-muted-foreground">服务端 {{ formatDurationMs(item.session.server_presence_ms) }}</div>
-                  <span
-                    v-if="Math.abs(item.session.presence_drift_ms) >= 120_000"
-                    class="select-none mt-1 inline-block rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-sans font-medium text-amber-800 dark:text-amber-300"
-                    title="客户端单调计时与服务端心跳观测时长差值超过 2 分钟"
-                  >
-                    偏差 {{ formatDurationMs(Math.abs(item.session.presence_drift_ms)) }}
-                  </span>
+                  <div class="text-muted-foreground">
+                    服务端 {{ formatDurationMs(item.session.server_presence_ms) }}
+                    <span
+                      v-if="Math.abs(item.session.presence_drift_ms) >= 120_000"
+                      class="select-none ml-1 font-sans text-[11px] text-amber-600 dark:text-amber-400"
+                      title="客户端单调计时与服务端心跳观测时长差值超过 2 分钟"
+                    >
+                      (偏差 {{ formatDurationMs(Math.abs(item.session.presence_drift_ms)) }})
+                    </span>
+                  </div>
                 </template>
                 <span v-else class="select-none text-muted-foreground">—</span>
               </td>
 
               <td class="px-4 py-3">
                 <template v-if="item.session">
-                  <div class="select-none flex flex-wrap items-center gap-1.5">
-                    <span
-                      class="rounded border px-1.5 py-0.5 text-[10px]"
-                      :class="
-                        item.session.detector_status === 'OK'
-                          ? 'border-border text-muted-foreground'
-                          : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                      "
-                    >
-                      {{
-                        item.session.detector_status === 'OK'
-                          ? '检测正常'
-                          : item.session.detector_status === 'UNSUPPORTED'
-                            ? '环境受限'
-                            : '检测异常'
-                      }}
-                    </span>
+                  <div
+                    v-if="
+                      item.session.detector_status !== 'OK' ||
+                      item.session.active_violations.length > 0 ||
+                      item.session.violation_count > 0 ||
+                      item.session.warn_count > 0 ||
+                      item.session.chain_tampered
+                    "
+                    class="select-none mb-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]"
+                  >
                     <span
                       v-if="item.session.active_violations.length > 0"
-                      class="inline-flex items-center gap-1 rounded bg-destructive px-1.5 py-0.5 text-[10px] font-medium text-destructive-foreground"
+                      class="inline-flex items-center gap-1 font-medium text-destructive"
                     >
                       <AlertTriangle class="h-3 w-3" />
-                      当前违规 {{ item.session.active_violations.length }}
+                      当前受限窗口 {{ item.session.active_violations.length }}
                     </span>
                     <span
                       v-else-if="item.session.violation_count > 0"
-                      class="inline-flex items-center gap-1 rounded border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+                      class="inline-flex items-center gap-1 text-destructive"
                     >
                       <AlertTriangle class="h-3 w-3" />
-                      累计违规 {{ item.session.violation_count }}
+                      受限记录 {{ item.session.violation_count }}
                     </span>
                     <span
                       v-if="item.session.warn_count > 0"
-                      class="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400"
+                      class="text-amber-600 dark:text-amber-400"
                     >
-                      提示 {{ item.session.warn_count }}
+                      提醒 {{ item.session.warn_count }}
                     </span>
                     <span
-                      v-if="item.session.chain_tampered"
-                      class="rounded bg-destructive px-1.5 py-0.5 text-[10px] font-medium text-destructive-foreground"
+                      v-if="item.session.detector_status !== 'OK'"
+                      class="text-amber-600 dark:text-amber-400"
                     >
+                      {{ item.session.detector_status === 'UNSUPPORTED' ? '环境受限' : '检测异常' }}
+                    </span>
+                    <span v-if="item.session.chain_tampered" class="font-medium text-destructive">
                       审计链异常
                     </span>
                   </div>
+
                   <div
                     v-if="item.session.visible_process_names?.length"
-                    class="mt-1.5 flex max-w-[280px] flex-wrap items-center gap-1"
+                    class="flex max-w-[260px] flex-wrap items-center gap-1"
                   >
                     <button
                       v-for="proc in item.session.visible_process_names.slice(0, 4)"
@@ -689,8 +609,8 @@ onBeforeUnmount(() => {
                       class="max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] transition-colors"
                       :class="
                         isProcViolating(proc, item.session.active_violations)
-                          ? 'border-destructive/40 bg-destructive/10 font-medium text-destructive'
-                          : 'border-border/80 bg-muted/40 text-muted-foreground hover:text-foreground'
+                          ? 'border-destructive/40 text-destructive'
+                          : 'border-border text-muted-foreground hover:text-foreground'
                       "
                       :title="proc"
                       @click="openDetail(item.session!.session_id, 'windows')"
@@ -700,12 +620,13 @@ onBeforeUnmount(() => {
                     <button
                       v-if="item.session.visible_process_names.length > 4"
                       type="button"
-                      class="rounded border border-border/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                      class="px-1 font-mono text-[10px] text-muted-foreground hover:text-foreground"
                       @click="openDetail(item.session!.session_id, 'windows')"
                     >
                       +{{ item.session.visible_process_names.length - 4 }}
                     </button>
                   </div>
+                  <span v-else-if="item.session.detector_status === 'OK'" class="select-none text-muted-foreground">正常</span>
                 </template>
                 <span v-else class="select-none text-muted-foreground">—</span>
               </td>
@@ -721,7 +642,7 @@ onBeforeUnmount(() => {
                   </button>
                   <button
                     type="button"
-                    class="block text-left text-[10px] text-muted-foreground hover:text-foreground"
+                    class="block text-left text-[11px] text-muted-foreground hover:text-foreground"
                     @click="openDetail(item.session!.session_id, 'timeline')"
                   >
                     {{ item.session.chain_seq }} 条事件
@@ -734,43 +655,39 @@ onBeforeUnmount(() => {
                 <div v-if="item.session" class="inline-flex items-center justify-end gap-1">
                   <button
                     type="button"
-                    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent"
+                    class="contest-button h-7 px-2 text-[11px]"
                     @click="openDetail(item.session!.session_id, 'windows')"
                   >
-                    <Eye class="h-3.5 w-3.5" />
+                    <Eye class="h-3 w-3" />
                     详情
                   </button>
                   <button
                     type="button"
-                    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent disabled:opacity-50"
+                    class="contest-button h-7 px-2 text-[11px]"
                     :disabled="capturingSid === item.session.session_id"
-                    title="向该参赛设备下发实时抓拍指令"
+                    title="向该设备下发实时抓拍指令"
                     @click="triggerScreenshot(item.session!.session_id, item.team_code)"
                   >
-                    <Camera class="h-3.5 w-3.5" />
+                    <Camera class="h-3 w-3" />
                     {{ capturingSid === item.session.session_id ? '…' : '抓拍' }}
                   </button>
                   <button
                     type="button"
-                    class="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium"
-                    :class="
-                      item.session.precheck_exempted
-                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                        : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-                    "
-                    :title="item.session.precheck_exempted ? '点击取消单机赛前豁免' : '允许该设备跳过赛前受限窗口拦截'"
+                    class="contest-button h-7 px-2 text-[11px]"
+                    :class="item.session.precheck_exempted ? 'border-foreground text-foreground' : 'text-muted-foreground'"
+                    :title="item.session.precheck_exempted ? '点击取消赛前豁免' : '允许跳过赛前受限窗口拦截'"
                     @click="toggleExemption(item.session!.session_id, item.team_code, Boolean(item.session!.precheck_exempted))"
                   >
-                    <ShieldCheck class="h-3.5 w-3.5" />
+                    <ShieldCheck class="h-3 w-3" />
                     {{ item.session.precheck_exempted ? '已豁免' : '豁免' }}
                   </button>
                   <button
                     type="button"
-                    class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:border-destructive/40 hover:text-destructive"
-                    title="故障换机时解除原设备绑定"
+                    class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:text-destructive"
+                    title="解除原设备绑定"
                     @click="releaseMachine(item.session!.session_id, item.team_code)"
                   >
-                    <Unlock class="h-3.5 w-3.5" />
+                    <Unlock class="h-3 w-3" />
                   </button>
                 </div>
               </td>
@@ -781,12 +698,12 @@ onBeforeUnmount(() => {
                 <template v-if="overview.items.length === 0">
                   {{
                     overview.contest.allow_unregistered_participants
-                      ? '暂无参赛者登录；已开启「允许所有未录入人员参加」，选手登录客户端后将自动出现在此列表。'
+                      ? '暂无参赛者登录；已开启「允许所有未录入人员参加」，选手登录后将自动显示在此。'
                       : '该赛事暂未导入参赛队伍名单，可前往「赛事与名单」导入或开启「允许所有未录入人员参加」。'
                   }}
                 </template>
                 <template v-else>
-                  没有符合当前筛选条件的参赛设备。
+                  没有符合当前筛选条件的记录。
                 </template>
               </td>
             </tr>

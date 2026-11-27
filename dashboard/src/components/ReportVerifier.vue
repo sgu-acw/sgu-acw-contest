@@ -202,11 +202,11 @@ function exportSummaryCsv() {
       </div>
 
       <label
-        class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-9 text-center transition-colors"
+        class="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-6 py-8 text-center transition-colors"
         :class="
           dragging
-            ? 'border-foreground bg-accent/60'
-            : 'border-border bg-muted/20 hover:border-foreground/40 hover:bg-muted/35'
+            ? 'border-foreground bg-accent/50'
+            : 'border-border bg-muted/15 hover:border-foreground/40 hover:bg-muted/30'
         "
         @dragover.prevent="dragging = true"
         @dragleave.prevent="dragging = false"

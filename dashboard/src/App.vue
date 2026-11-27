@@ -9,7 +9,6 @@ import {
   LogOut,
   Moon,
   Settings2,
-  Shield,
   Sun,
 } from 'lucide-vue-next'
 import { ApiError, dashboardApi, getToken, setToken, type ContestRecord, type ProctorInfo } from './api'
@@ -223,32 +222,25 @@ onMounted(async () => {
 <template>
   <div class="min-h-screen bg-background text-foreground">
     <!-- 统一顶部导航栏 -->
-    <header class="sticky top-0 z-30 border-b border-border/80 bg-card/90 backdrop-blur">
-      <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-        <div class="flex min-w-0 items-center gap-5">
+    <header class="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
+      <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div class="flex min-w-0 items-center gap-6">
           <div class="flex items-center gap-2 text-sm font-semibold tracking-tight whitespace-nowrap">
-            <span class="inline-flex h-6 w-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Shield class="h-3.5 w-3.5" />
-            </span>
             <a href="https://sgu-acw.zh314.xyz" class="hidden text-muted-foreground transition-colors hover:text-foreground sm:inline">
               算法竞赛工作坊
             </a>
             <span class="hidden text-border sm:inline">/</span>
-            <span>竞赛监考平台</span>
+            <span>竞赛监考</span>
           </div>
 
-          <!-- 桌面端主导航直接集成在顶栏 -->
-          <nav
-            v-if="proctor"
-            class="hidden items-center gap-1 rounded-lg bg-muted/70 p-1 md:inline-flex"
-            aria-label="监考工作台分区"
-          >
+          <!-- 桌面端简洁导航 -->
+          <nav v-if="proctor" class="hidden items-center gap-1 md:inline-flex" aria-label="监考工作台分区">
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors"
               :class="
                 activeTab === 'monitor'
-                  ? 'bg-card text-foreground shadow-sm'
+                  ? 'bg-accent text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
               "
               @click="activeTab = 'monitor'"
@@ -258,26 +250,23 @@ onMounted(async () => {
             </button>
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors"
               :class="
                 activeTab === 'contests'
-                  ? 'bg-card text-foreground shadow-sm'
+                  ? 'bg-accent text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
               "
               @click="activeTab = 'contests'"
             >
               <Settings2 class="h-3.5 w-3.5" />
               赛事与名单
-              <span v-if="contests.length" class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                {{ contests.length }}
-              </span>
             </button>
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors"
               :class="
                 activeTab === 'reports'
-                  ? 'bg-card text-foreground shadow-sm'
+                  ? 'bg-accent text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
               "
               @click="activeTab = 'reports'"
@@ -294,10 +283,10 @@ onMounted(async () => {
             v-if="proctor && contests.length && activeTab !== 'contests'"
             v-model="selectedSlug"
             aria-label="切换当前赛事"
-            class="contest-input h-8 max-w-[10rem] truncate text-xs sm:max-w-[220px]"
+            class="contest-input h-8 max-w-[10rem] truncate text-xs sm:max-w-[200px]"
           >
             <option value="" disabled>选择赛事</option>
-            <optgroup v-if="openContests.length" label="进行中 / 未开始">
+            <optgroup v-if="openContests.length" label="未结束">
               <option v-for="c in openContests" :key="c.slug" :value="c.slug">{{ c.title }}</option>
             </optgroup>
             <optgroup v-if="archivedContests.length" label="已结束">
@@ -316,12 +305,12 @@ onMounted(async () => {
           </button>
 
           <template v-if="proctor">
-            <span class="hidden rounded-md bg-muted/70 px-2.5 py-1 text-xs font-medium text-foreground/85 lg:inline">
+            <span class="hidden text-xs text-muted-foreground lg:inline">
               {{ proctor.display_name }}
             </span>
             <button
               type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              class="contest-button-ghost h-8 px-2"
               @click="logout"
             >
               <LogOut class="h-3.5 w-3.5" />
@@ -331,41 +320,38 @@ onMounted(async () => {
         </div>
       </div>
 
-      <!-- 移动端二级导航条 -->
+      <!-- 移动端二级导航 -->
       <div v-if="proctor" class="border-t border-border/60 px-4 py-1.5 md:hidden">
-        <nav class="grid grid-cols-3 gap-1 rounded-lg bg-muted/70 p-1" aria-label="监考工作台分区">
+        <nav class="grid grid-cols-3 gap-1" aria-label="监考工作台分区">
           <button
             type="button"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium"
-            :class="activeTab === 'monitor' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'"
+            :class="activeTab === 'monitor' ? 'bg-accent text-foreground' : 'text-muted-foreground'"
             @click="activeTab = 'monitor'"
           >
-            <Activity class="h-3.5 w-3.5" />
             实时监考
           </button>
           <button
             type="button"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium"
-            :class="activeTab === 'contests' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'"
+            :class="activeTab === 'contests' ? 'bg-accent text-foreground' : 'text-muted-foreground'"
             @click="activeTab = 'contests'"
           >
-            <Settings2 class="h-3.5 w-3.5" />
             赛事与名单
           </button>
           <button
             type="button"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium"
-            :class="activeTab === 'reports' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'"
+            :class="activeTab === 'reports' ? 'bg-accent text-foreground' : 'text-muted-foreground'"
             @click="activeTab = 'reports'"
           >
-            <FileCheck2 class="h-3.5 w-3.5" />
             凭证核验
           </button>
         </nav>
       </div>
     </header>
 
-    <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <div v-if="checking" class="select-none flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
         <Loader2 class="h-4 w-4 animate-spin" />
         正在验证身份…
@@ -373,11 +359,8 @@ onMounted(async () => {
 
       <!-- 登录视图 -->
       <div v-else-if="!proctor" class="mx-auto mt-12 max-w-sm contest-card p-6 space-y-5">
-        <div class="select-none space-y-2">
-          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-muted/60">
-            <Shield class="h-5 w-5 text-foreground" />
-          </div>
-          <h1 class="text-lg font-semibold tracking-tight">竞赛监考平台</h1>
+        <div class="select-none space-y-1">
+          <h1 class="text-base font-semibold tracking-tight">竞赛监考平台</h1>
           <p class="text-xs leading-relaxed text-muted-foreground">
             请使用工作坊管理员账号登录，以管理赛事配置、监控参赛设备状态并核验赛后凭证。
           </p>

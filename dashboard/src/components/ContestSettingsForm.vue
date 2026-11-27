@@ -167,13 +167,10 @@ async function save() {
 </script>
 
 <template>
-  <form class="space-y-5" @submit.prevent="save">
+  <form class="space-y-6" @submit.prevent="save">
     <!-- 分区 1：基础信息与牛客接入 -->
-    <fieldset :disabled="saving" class="space-y-4 rounded-xl border border-border bg-background/40 p-4">
-      <div class="select-none space-y-0.5">
-        <h3 class="text-sm font-semibold text-foreground">基础信息与牛客接入</h3>
-        <p class="text-xs text-muted-foreground">设置赛事名称、开放时间以及客户端内置浏览器访问的牛客赛事链接。</p>
-      </div>
+    <fieldset :disabled="saving" class="space-y-3.5">
+      <h3 class="select-none text-xs font-semibold text-muted-foreground">基础信息与牛客接入</h3>
 
       <div class="grid min-w-0 gap-3.5 sm:grid-cols-2">
         <label class="space-y-1.5 text-xs">
@@ -185,7 +182,7 @@ async function save() {
           <input
             v-model="slug"
             class="contest-input font-mono"
-            placeholder="例如 2026-spring（小写字母、数字、短横线）"
+            placeholder="例如 2026-spring"
             pattern="[a-z0-9][a-z0-9_\-]{1,63}"
             required
           />
@@ -212,11 +209,11 @@ async function save() {
               :type="showContestPassword ? 'text' : 'password'"
               autocomplete="new-password"
               maxlength="128"
-              placeholder="设置后，已登录的客户端顶栏可一键复制该密码"
+              placeholder="设置后，客户端顶栏可一键复制该密码"
             />
             <button
               type="button"
-              class="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              class="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
               :title="showContestPassword ? '隐藏密码' : '显示密码'"
               @click="showContestPassword = !showContestPassword"
             >
@@ -239,7 +236,7 @@ async function save() {
                 v-for="h in [2, 3, 5]"
                 :key="h"
                 type="button"
-                class="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                class="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
                 @click="setDurationHours(h)"
               >
                 +{{ h }}h
@@ -252,66 +249,39 @@ async function save() {
     </fieldset>
 
     <!-- 分区 2：准入与监考策略 -->
-    <fieldset :disabled="saving" class="space-y-3.5 rounded-xl border border-border bg-background/40 p-4">
-      <div class="select-none space-y-0.5">
-        <h3 class="text-sm font-semibold text-foreground">准入与监考策略</h3>
-        <p class="text-xs text-muted-foreground">控制哪些人员可以登录参赛，以及客户端运行模式与断网降级方案。</p>
-      </div>
+    <fieldset :disabled="saving" class="space-y-3 border-t border-border pt-5">
+      <h3 class="select-none text-xs font-semibold text-muted-foreground">准入与监考策略</h3>
 
-      <div class="space-y-2.5">
+      <div class="divide-y divide-border/70 border-y border-border/70">
         <ToggleSwitch
           v-model="form.allow_unregistered_participants"
           label="允许所有未录入人员参加"
-          description="开启后，未在参赛名单中的工作坊用户亦可直接登录参赛，系统自动为其登记参赛记录；已录入队伍的普通成员仍遵循单队单机规则。"
+          description="开启后，未在参赛名单中的工作坊用户亦可直接登录参赛并自动登记；已录入队伍的普通成员仍遵循单队单机规则。"
           :disabled="saving"
         />
 
         <ToggleSwitch
           v-model="form.allow_precheck_bypass"
           label="允许全场使用赛前检查豁免"
-          description="开启后，存在受限窗口的参赛设备仍可进入竞赛浏览器，但后台会持续记录窗口状态。"
+          description="开启后，存在受限窗口的参赛设备仍可进入竞赛浏览器，后台持续记录窗口状态。"
           :disabled="saving"
         />
       </div>
 
-      <div class="grid gap-3.5 pt-1 sm:grid-cols-2">
-        <div class="space-y-1.5 text-xs sm:col-span-2">
-          <span class="select-none block font-medium text-foreground">运行模式</span>
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              class="rounded-lg border p-3 text-left transition-colors"
-              :class="
-                form.mode === 'assisted'
-                  ? 'border-foreground bg-card shadow-sm'
-                  : 'border-border bg-background/60 text-muted-foreground hover:bg-accent/50'
-              "
-              @click="form.mode = 'assisted'"
-            >
-              <p class="text-xs font-semibold text-foreground">在线监考</p>
-              <p class="mt-0.5 text-[11px] text-muted-foreground">工作坊 OAuth 登录、实时心跳与抓拍监控</p>
-            </button>
-            <button
-              type="button"
-              class="rounded-lg border p-3 text-left transition-colors"
-              :class="
-                form.mode === 'standalone'
-                  ? 'border-foreground bg-card shadow-sm'
-                  : 'border-border bg-background/60 text-muted-foreground hover:bg-accent/50'
-              "
-              @click="form.mode = 'standalone'"
-            >
-              <p class="text-xs font-semibold text-foreground">离线单机</p>
-              <p class="mt-0.5 text-[11px] text-muted-foreground">断网考场专用，本地留痕赛后导出核验</p>
-            </button>
-          </div>
-        </div>
+      <div class="grid gap-3.5 pt-1 sm:grid-cols-3">
+        <label class="space-y-1.5 text-xs">
+          <span class="font-medium text-foreground">运行模式</span>
+          <select v-model="form.mode" class="contest-input">
+            <option value="assisted">在线监考</option>
+            <option value="standalone">离线单机</option>
+          </select>
+        </label>
 
         <label class="space-y-1.5 text-xs">
           <span class="font-medium text-foreground">断网应急降级策略</span>
           <select v-model="form.fallback" class="contest-input">
-            <option value="pin">需验证现场应急口令</option>
-            <option value="open">允许直接切换至离线模式</option>
+            <option value="pin">需验证应急口令</option>
+            <option value="open">允许直接切换</option>
           </select>
         </label>
 
@@ -326,11 +296,11 @@ async function save() {
               minlength="4"
               maxlength="32"
               :required="needsPin"
-              :placeholder="contest?.has_unlock_pin ? '留空则保留当前口令' : '4–32 个字符'"
+              :placeholder="contest?.has_unlock_pin ? '留空保留当前口令' : '4–32 个字符'"
             />
             <button
               type="button"
-              class="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              class="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
               :title="showPin ? '隐藏口令' : '显示口令'"
               @click="showPin = !showPin"
             >
@@ -347,22 +317,19 @@ async function save() {
       id="scheduled-screenshot-settings"
       tabindex="-1"
       :disabled="saving || !screenshotEditable"
-      class="scroll-mt-20 space-y-3 rounded-xl border border-border bg-background/40 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      class="scroll-mt-20 space-y-3 border-t border-border pt-5 focus-visible:outline-none"
     >
-      <div class="select-none space-y-0.5">
-        <h3 class="text-sm font-semibold text-foreground">定时屏幕抓拍</h3>
-        <p class="text-xs text-muted-foreground">
-          {{ screenshotEditable ? '开启后客户端将按设定周期自动抓拍主屏画面，监考员亦可随时手动抓拍。' : '定时截图仅适用于在线监考模式。' }}
-        </p>
-      </div>
-
-      <template v-if="screenshotEditable">
-        <ToggleSwitch
-          v-model="screenshot.enabled"
-          label="开启定时自动抓拍"
-          description="选手登录并绑定在线会话后生效；已登录客户端需重新加载赛事以应用最新策略。"
-          :disabled="saving"
-        />
+      <h3 class="select-none text-xs font-semibold text-muted-foreground">定时屏幕抓拍</h3>
+      <p v-if="!screenshotEditable" class="select-none text-xs text-muted-foreground">定时截图仅适用于在线监考模式。</p>
+      <template v-else>
+        <div class="border-y border-border/70">
+          <ToggleSwitch
+            v-model="screenshot.enabled"
+            label="开启定时自动抓拍"
+            description="选手绑定在线会话后生效；已登录客户端需重新加载赛事后应用新配置。"
+            :disabled="saving"
+          />
+        </div>
         <div v-if="screenshot.enabled" class="grid gap-3 pt-1 sm:grid-cols-2">
           <label class="min-w-0 space-y-1.5 text-xs">
             <span class="font-medium text-foreground">基础间隔（秒）</span>
@@ -372,29 +339,29 @@ async function save() {
             <span class="font-medium text-foreground">随机浮动（±秒）</span>
             <input v-model.number="screenshot.jitter_sec" class="contest-input font-mono" type="number" min="0" max="300" required />
           </label>
-          <p v-if="screenshotTiming" class="select-none rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground sm:col-span-2" aria-live="polite">
-            预计每 <strong class="font-mono text-foreground">{{ screenshotTiming.min === screenshotTiming.max ? screenshotTiming.min : `${screenshotTiming.min}–${screenshotTiming.max}` }}</strong> 秒自动抓拍一次（随机浮动为 0 时按固定周期执行）。
+          <p v-if="screenshotTiming" class="select-none text-xs text-muted-foreground sm:col-span-2" aria-live="polite">
+            预计每 {{ screenshotTiming.min === screenshotTiming.max ? screenshotTiming.min : `${screenshotTiming.min}–${screenshotTiming.max}` }} 秒抓拍一次；随机浮动设为 0 时按固定间隔执行。
           </p>
         </div>
       </template>
     </fieldset>
 
-    <!-- 分区 4：高级服务参数（默认折叠，防止误改） -->
-    <div class="rounded-xl border border-border bg-background/40">
+    <!-- 分区 4：高级服务参数（默认折叠） -->
+    <div class="border-t border-border pt-4">
       <button
         type="button"
-        class="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+        class="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
         @click="showAdvanced = !showAdvanced"
       >
-        <span>高级参数配置（监考服务地址、心跳与扫描周期）</span>
-        <ChevronDown class="h-4 w-4 transition-transform" :class="showAdvanced && 'rotate-180'" />
+        <ChevronDown class="h-3.5 w-3.5 transition-transform" :class="showAdvanced && 'rotate-180'" />
+        <span>高级参数（监考服务地址、心跳与扫描间隔）</span>
       </button>
 
-      <fieldset v-if="showAdvanced" :disabled="saving" class="grid gap-3.5 border-t border-border/70 p-4 sm:grid-cols-2">
+      <fieldset v-if="showAdvanced" :disabled="saving" class="mt-3.5 grid gap-3.5 sm:grid-cols-2">
         <label class="space-y-1.5 text-xs sm:col-span-2">
-          <span class="font-medium text-foreground">监考服务地址（API Base URL）</span>
+          <span class="font-medium text-foreground">监考服务地址</span>
           <input v-model="form.api_base_url" class="contest-input font-mono text-xs" type="url" maxlength="256" required />
-          <span class="block text-[11px] text-muted-foreground">默认使用当前监考服务域名，请勿在此填写牛客比赛链接。</span>
+          <span class="block text-[11px] text-muted-foreground">默认使用当前监考服务域名，请勿填写牛客比赛链接。</span>
         </label>
         <label class="space-y-1.5 text-xs">
           <span class="font-medium text-foreground">心跳间隔（秒）</span>
@@ -407,11 +374,11 @@ async function save() {
       </fieldset>
     </div>
 
-    <p v-if="error" role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
+    <p v-if="error" role="alert" class="text-xs text-destructive">
       {{ error }}
     </p>
 
-    <div class="flex flex-wrap items-center gap-2 pt-1">
+    <div class="flex flex-wrap items-center gap-2 border-t border-border pt-4">
       <button type="submit" class="contest-button-primary px-4" :disabled="saving || (!!contest && !hasChanges)">
         {{ saving ? '正在保存…' : contest ? '保存配置' : '创建赛事' }}
       </button>

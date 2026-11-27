@@ -648,50 +648,48 @@ async function saveConsent() {
 </script>
 
 <template>
-  <div class="grid items-start gap-4 lg:grid-cols-[290px_minmax(0,1fr)]">
+  <div class="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
     <!-- 左侧赛事目录栏 -->
     <section
       class="contest-card min-w-0 overflow-hidden"
       :class="{ 'hidden lg:block': showDetail }"
       aria-label="赛事列表"
     >
-      <div class="space-y-3 border-b border-border p-4">
+      <div class="space-y-2.5 border-b border-border p-3.5">
         <div class="flex items-center justify-between gap-2">
           <h2 class="select-none text-sm font-semibold">赛事列表</h2>
-          <button type="button" class="contest-button-primary h-8 px-2.5" :disabled="saving" @click="beginCreate">
+          <button type="button" class="contest-button-primary h-7 px-2.5" :disabled="saving" @click="beginCreate">
             <Plus class="h-3.5 w-3.5" />
-            新建赛事
+            新建
           </button>
         </div>
 
         <label class="relative block">
           <span class="sr-only">搜索赛事</span>
           <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input v-model="contestSearch" type="search" class="contest-input h-8 pl-8 text-xs" placeholder="搜索赛事名称或标识…" />
+          <input v-model="contestSearch" type="search" class="contest-input h-8 pl-8 text-xs" placeholder="搜索赛事…" />
         </label>
 
-        <div class="grid grid-cols-2 gap-1 rounded-lg bg-muted/70 p-1" aria-label="赛事状态" role="group">
+        <div class="grid grid-cols-2 gap-1 text-xs" aria-label="赛事状态" role="group">
           <button
             type="button"
-            class="inline-flex h-7 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors"
-            :class="!archive ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+            class="h-7 rounded-md border text-xs font-medium transition-colors"
+            :class="!archive ? 'border-foreground bg-accent text-foreground' : 'border-border text-muted-foreground hover:text-foreground'"
             :aria-pressed="!archive"
             :disabled="saving"
             @click="setArchive(false)"
           >
-            未结束
-            <span class="font-mono text-[10px] opacity-70">{{ openCount }}</span>
+            未结束 ({{ openCount }})
           </button>
           <button
             type="button"
-            class="inline-flex h-7 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors"
-            :class="archive ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+            class="h-7 rounded-md border text-xs font-medium transition-colors"
+            :class="archive ? 'border-foreground bg-accent text-foreground' : 'border-border text-muted-foreground hover:text-foreground'"
             :aria-pressed="archive"
             :disabled="saving"
             @click="setArchive(true)"
           >
-            已结束
-            <span class="font-mono text-[10px] opacity-70">{{ endedCount }}</span>
+            已结束 ({{ endedCount }})
           </button>
         </div>
       </div>
@@ -700,28 +698,20 @@ async function saveConsent() {
         <li v-for="row in visibleContests" :key="row.slug">
           <button
             type="button"
-            class="flex w-full items-center gap-2.5 px-4 py-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            :class="{ 'bg-accent/80': displayedContest?.slug === row.slug && panel !== 'create' }"
+            class="flex w-full items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none"
+            :class="{ 'bg-accent': displayedContest?.slug === row.slug && panel !== 'create' }"
             :aria-current="displayedContest?.slug === row.slug && panel !== 'create' ? 'true' : undefined"
             :disabled="saving"
             @click="selectContest(row.slug)"
           >
-            <span class="h-2 w-2 shrink-0 rounded-full" :class="phaseDotClass(row)" />
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="phaseDotClass(row)" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-sm font-medium text-foreground">{{ row.title }}</span>
-              <span class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span>{{ phaseLabel(row) }}</span>
-                <span>·</span>
-                <span>{{ row.team_count }} 支队伍</span>
-                <span
-                  v-if="row.allow_unregistered_participants"
-                  class="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
-                >
-                  开放准入
-                </span>
+              <span class="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                {{ phaseLabel(row) }} · {{ row.team_count }} 支队伍{{ row.allow_unregistered_participants ? ' · 开放准入' : '' }}
               </span>
             </span>
-            <ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground/70" />
+            <ChevronRight class="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
           </button>
         </li>
       </ul>
@@ -734,10 +724,7 @@ async function saveConsent() {
     <section class="contest-card min-w-0" :class="{ 'hidden lg:block': !showDetail }">
       <div v-if="panel === 'create'" class="space-y-4 p-5">
         <div class="flex items-center justify-between gap-2">
-          <div>
-            <h2 class="select-none text-base font-semibold">新建赛事</h2>
-            <p class="select-none mt-0.5 text-xs text-muted-foreground">配置赛事时间、牛客接入地址与准入监考策略。</p>
-          </div>
+          <h2 class="select-none text-base font-semibold">新建赛事</h2>
           <button type="button" class="contest-button lg:hidden" @click="backToList">
             <ArrowLeft class="h-3.5 w-3.5" />
             返回列表
@@ -747,64 +734,51 @@ async function saveConsent() {
       </div>
 
       <template v-else-if="displayedContest">
-        <header class="space-y-3 border-b border-border p-4 sm:p-5">
-          <button v-if="panel !== 'edit'" type="button" class="contest-button h-8 lg:hidden" @click="backToList">
+        <header class="space-y-3 border-b border-border px-5 pt-4 pb-0">
+          <button v-if="panel !== 'edit'" type="button" class="contest-button lg:hidden" @click="backToList">
             <ArrowLeft class="h-3.5 w-3.5" />
             返回赛事列表
           </button>
 
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="select-text break-words text-lg font-semibold tracking-tight">{{ displayedContest.title }}</h2>
-                <span class="select-none inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium">
-                  <span class="h-1.5 w-1.5 rounded-full" :class="phaseDotClass(displayedContest)" />
-                  {{ phaseLabel(displayedContest) }}
-                </span>
-              </div>
+              <h2 class="select-text break-words text-base font-semibold tracking-tight">{{ displayedContest.title }}</h2>
               <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <code class="select-text rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">{{ displayedContest.slug }}</code>
+                <span>{{ phaseLabel(displayedContest) }}</span>
+                <span>·</span>
+                <code class="select-text font-mono text-[11px]">{{ displayedContest.slug }}</code>
                 <button
                   type="button"
-                  class="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                  class="inline-flex items-center gap-1 text-[11px] hover:text-foreground"
                   @click="copyText('slug', displayedContest.slug)"
                 >
-                  <Check v-if="copiedKey === 'slug'" class="h-3 w-3 text-emerald-500" />
+                  <Check v-if="copiedKey === 'slug'" class="h-3 w-3" />
                   <Copy v-else class="h-3 w-3" />
-                  {{ copiedKey === 'slug' ? '已复制' : '复制标识' }}
                 </button>
               </div>
             </div>
 
             <div v-if="panel === 'detail'" class="flex flex-wrap items-center gap-1.5">
-              <button type="button" class="contest-button-primary h-8" @click="emit('open-monitor', displayedContest.slug)">
+              <button type="button" class="contest-button" @click="emit('open-monitor', displayedContest.slug)">
                 <Activity class="h-3.5 w-3.5" />
                 实时监考
               </button>
-              <button type="button" class="contest-button h-8" @click="editSettings()">
+              <button type="button" class="contest-button" @click="editSettings()">
                 <Pencil class="h-3.5 w-3.5" />
                 编辑配置
               </button>
-              <button type="button" class="contest-button h-8" :disabled="exporting" @click="downloadPolicy(displayedContest.slug)">
+              <button type="button" class="contest-button" :disabled="exporting" @click="downloadPolicy(displayedContest.slug)">
                 <Download class="h-3.5 w-3.5" />
                 {{ exporting ? '导出中…' : '离线配置' }}
-              </button>
-              <button
-                type="button"
-                class="contest-button-danger h-8 px-2.5"
-                title="删除该赛事及其全部数据"
-                @click="deleteDialogOpen = true; deleteConfirmInput = ''"
-              >
-                <Trash2 class="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
           <!-- 3 栏二级导航 -->
-          <nav v-if="panel === 'detail'" class="-mb-4 flex gap-1 overflow-x-auto pt-1 sm:-mb-5">
+          <nav v-if="panel === 'detail'" class="-mb-px flex gap-4 overflow-x-auto pt-1">
             <button
               type="button"
-              class="border-b-2 px-3 py-2 text-xs font-medium transition-colors"
+              class="border-b-2 pb-2.5 text-xs font-medium transition-colors"
               :class="section === 'info' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
               @click="section = 'info'"
             >
@@ -812,16 +786,15 @@ async function saveConsent() {
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors"
+              class="border-b-2 pb-2.5 text-xs font-medium transition-colors"
               :class="section === 'teams' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
               @click="section = 'teams'"
             >
-              参赛名单
-              <span class="rounded-full bg-muted px-1.5 py-0.2 font-mono text-[10px]">{{ displayedContest.team_count }}</span>
+              参赛名单 ({{ displayedContest.team_count }})
             </button>
             <button
               type="button"
-              class="border-b-2 px-3 py-2 text-xs font-medium transition-colors"
+              class="border-b-2 pb-2.5 text-xs font-medium transition-colors"
               :class="section === 'rules' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
               @click="section = 'rules'"
             >
@@ -830,18 +803,18 @@ async function saveConsent() {
           </nav>
         </header>
 
-        <div class="space-y-5 p-4 sm:p-5">
+        <div class="space-y-5 p-5">
           <div
             v-if="notice"
-            class="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+            class="flex items-center gap-2 rounded-md border border-border bg-muted/50 px-3 py-2 text-xs text-foreground"
             role="status"
           >
-            <Check class="h-3.5 w-3.5 shrink-0" />
+            <Check class="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span>{{ notice }}</span>
           </div>
           <div
             v-if="actionError"
-            class="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
+            class="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
             role="alert"
           >
             <ShieldAlert class="h-3.5 w-3.5 shrink-0" />
@@ -861,142 +834,152 @@ async function saveConsent() {
           <!-- TAB 1：赛事总览 -->
           <template v-else-if="section === 'info'">
             <!-- 快捷准入与豁免开关 -->
-            <div class="space-y-2.5">
-              <h3 class="select-none text-xs font-semibold uppercase tracking-wide text-muted-foreground">快捷策略控制</h3>
-              <div class="grid gap-2.5 md:grid-cols-2">
-                <ToggleSwitch
-                  :model-value="Boolean(displayedContest.allow_unregistered_participants)"
-                  label="允许所有未录入人员参加"
-                  description="未在名单中的工作坊账号可直接登录参赛并自动记入名单。"
-                  :disabled="quickSaving"
-                  @update:model-value="quickToggle('allow_unregistered_participants', $event)"
-                />
-                <ToggleSwitch
-                  :model-value="Boolean(displayedContest.allow_precheck_bypass)"
-                  label="允许全场赛前检查豁免"
-                  description="存在受限窗口的设备仍可进入竞赛浏览器，后台持续留痕。"
-                  :disabled="quickSaving"
-                  @update:model-value="quickToggle('allow_precheck_bypass', $event)"
-                />
-              </div>
+            <div class="divide-y divide-border/70 border-b border-border/70">
+              <ToggleSwitch
+                :model-value="Boolean(displayedContest.allow_unregistered_participants)"
+                label="允许所有未录入人员参加"
+                description="未在名单中的工作坊账号可直接登录参赛并自动记入名单。"
+                :disabled="quickSaving"
+                @update:model-value="quickToggle('allow_unregistered_participants', $event)"
+              />
+              <ToggleSwitch
+                :model-value="Boolean(displayedContest.allow_precheck_bypass)"
+                label="允许全场赛前检查豁免"
+                description="存在受限窗口的设备仍可进入竞赛浏览器，后台持续记录窗口状态。"
+                :disabled="quickSaving"
+                @update:model-value="quickToggle('allow_precheck_bypass', $event)"
+              />
             </div>
 
-            <!-- 基础信息卡片 -->
-            <div class="rounded-xl border border-border bg-background/40 p-4">
-              <dl class="grid gap-x-6 gap-y-4 text-xs sm:grid-cols-2">
-                <div>
-                  <dt class="text-muted-foreground">开始时间</dt>
-                  <dd class="mt-1 font-medium text-foreground">{{ formatDate(displayedContest.start_at) }}</dd>
-                </div>
-                <div>
-                  <dt class="text-muted-foreground">结束时间</dt>
-                  <dd class="mt-1 font-medium text-foreground">{{ formatDate(displayedContest.end_at) }}</dd>
-                </div>
-                <div>
-                  <dt class="text-muted-foreground">运行模式</dt>
-                  <dd class="mt-1 font-medium text-foreground">{{ modeLabel(displayedContest.mode) }}</dd>
-                </div>
-                <div>
-                  <dt class="text-muted-foreground">断网应急降级策略</dt>
-                  <dd class="mt-1 font-medium text-foreground">
-                    {{ displayedContest.fallback === 'pin' ? '需验证现场应急口令' : '允许直接切换' }}
-                    <span class="ml-1.5 text-muted-foreground">（口令{{ displayedContest.has_unlock_pin ? '已设置' : '未设置' }}）</span>
-                  </dd>
-                </div>
-                <div>
-                  <dt class="text-muted-foreground">心跳 / 窗口扫描间隔</dt>
-                  <dd class="mt-1 font-mono text-foreground">
-                    {{ displayedContest.heartbeat_interval_sec }}s / {{ displayedContest.window_scan_interval_sec }}s
-                  </dd>
-                </div>
-                <div>
-                  <dt class="text-muted-foreground">已绑定参赛会话</dt>
-                  <dd class="mt-1 font-mono text-foreground">{{ displayedContest.session_count }} / {{ displayedContest.team_count }}</dd>
-                </div>
+            <!-- 基础信息 -->
+            <dl class="grid gap-x-6 gap-y-4 text-xs sm:grid-cols-2">
+              <div>
+                <dt class="text-muted-foreground">开始时间</dt>
+                <dd class="mt-1 text-foreground">{{ formatDate(displayedContest.start_at) }}</dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">结束时间</dt>
+                <dd class="mt-1 text-foreground">{{ formatDate(displayedContest.end_at) }}</dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">运行模式</dt>
+                <dd class="mt-1 text-foreground">{{ modeLabel(displayedContest.mode) }}</dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">断网应急降级策略</dt>
+                <dd class="mt-1 text-foreground">
+                  {{ displayedContest.fallback === 'pin' ? '需验证应急口令' : '允许直接切换' }}
+                  <span class="text-muted-foreground">（口令{{ displayedContest.has_unlock_pin ? '已设置' : '未设置' }}）</span>
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">心跳 / 窗口扫描间隔</dt>
+                <dd class="mt-1 font-mono text-foreground">
+                  {{ displayedContest.heartbeat_interval_sec }}s / {{ displayedContest.window_scan_interval_sec }}s
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">已绑定会话 / 队伍</dt>
+                <dd class="mt-1 font-mono text-foreground">{{ displayedContest.session_count }} / {{ displayedContest.team_count }}</dd>
+              </div>
 
-                <div class="sm:col-span-2">
-                  <dt class="text-muted-foreground">牛客比赛地址</dt>
-                  <dd class="mt-1 flex items-center gap-2">
-                    <span class="break-all font-mono text-foreground">{{ displayedContest.contest_url }}</span>
-                    <a
-                      v-if="displayedContest.contest_url"
-                      :href="displayedContest.contest_url"
-                      target="_blank"
-                      rel="noopener"
-                      class="shrink-0 text-muted-foreground hover:text-foreground"
-                      title="在新标签页打开"
+              <div class="sm:col-span-2">
+                <dt class="text-muted-foreground">牛客比赛地址</dt>
+                <dd class="mt-1 flex items-center gap-2">
+                  <span class="break-all font-mono text-foreground">{{ displayedContest.contest_url }}</span>
+                  <a
+                    v-if="displayedContest.contest_url"
+                    :href="displayedContest.contest_url"
+                    target="_blank"
+                    rel="noopener"
+                    class="shrink-0 text-muted-foreground hover:text-foreground"
+                    title="在新标签页打开"
+                  >
+                    <ExternalLink class="h-3.5 w-3.5" />
+                  </a>
+                </dd>
+              </div>
+
+              <div class="sm:col-span-2">
+                <dt class="text-muted-foreground">牛客参赛密码</dt>
+                <dd class="mt-1 flex items-center gap-2">
+                  <template v-if="displayedContest.contest_password">
+                    <code class="font-mono text-foreground">
+                      {{ revealPassword ? displayedContest.contest_password : '••••••••' }}
+                    </code>
+                    <button
+                      type="button"
+                      class="contest-button-ghost h-6 px-1.5 text-[11px]"
+                      @click="revealPassword = !revealPassword"
                     >
-                      <ExternalLink class="h-3.5 w-3.5" />
-                    </a>
-                  </dd>
-                </div>
-
-                <div class="sm:col-span-2">
-                  <dt class="text-muted-foreground">牛客参赛密码</dt>
-                  <dd class="mt-1 flex items-center gap-2">
-                    <template v-if="displayedContest.contest_password">
-                      <code class="rounded bg-muted/70 px-2 py-0.5 font-mono text-foreground">
-                        {{ revealPassword ? displayedContest.contest_password : '••••••••' }}
-                      </code>
-                      <button
-                        type="button"
-                        class="contest-button h-7 px-2"
-                        @click="revealPassword = !revealPassword"
-                      >
-                        <EyeOff v-if="revealPassword" class="h-3 w-3" />
-                        <Eye v-else class="h-3 w-3" />
-                        {{ revealPassword ? '隐藏' : '显示' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="contest-button h-7 px-2"
-                        @click="copyText('pwd', displayedContest.contest_password!)"
-                      >
-                        <Check v-if="copiedKey === 'pwd'" class="h-3 w-3 text-emerald-500" />
-                        <Copy v-else class="h-3 w-3" />
-                        {{ copiedKey === 'pwd' ? '已复制' : '复制' }}
-                      </button>
-                    </template>
-                    <span v-else class="text-muted-foreground">未设置</span>
-                  </dd>
-                </div>
-
-                <div class="sm:col-span-2">
-                  <dt class="text-muted-foreground">监考服务地址</dt>
-                  <dd class="mt-1 break-all font-mono text-muted-foreground">{{ displayedContest.api_base_url }}</dd>
-                </div>
-              </dl>
-            </div>
-
-            <!-- 定时截图摘要条 -->
-            <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background/40 p-4">
-              <div class="select-none min-w-0 space-y-0.5">
-                <h3 class="text-sm font-semibold">定时屏幕抓拍</h3>
-                <p class="text-xs text-muted-foreground">{{ screenshotSummary }}</p>
+                      <EyeOff v-if="revealPassword" class="h-3 w-3" />
+                      <Eye v-else class="h-3 w-3" />
+                      {{ revealPassword ? '隐藏' : '显示' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="contest-button-ghost h-6 px-1.5 text-[11px]"
+                      @click="copyText('pwd', displayedContest.contest_password!)"
+                    >
+                      <Check v-if="copiedKey === 'pwd'" class="h-3 w-3" />
+                      <Copy v-else class="h-3 w-3" />
+                      {{ copiedKey === 'pwd' ? '已复制' : '复制' }}
+                    </button>
+                  </template>
+                  <span v-else class="text-muted-foreground">未设置</span>
+                </dd>
               </div>
-              <button type="button" class="contest-button h-8" @click="editSettings(true)">配置定时截图</button>
+
+              <div class="sm:col-span-2">
+                <dt class="text-muted-foreground">定时屏幕抓拍</dt>
+                <dd class="mt-1 flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-foreground">{{ screenshotSummary }}</span>
+                  <button type="button" class="contest-button h-7 text-[11px]" @click="editSettings(true)">设置定时截图</button>
+                </dd>
+              </div>
+
+              <div class="sm:col-span-2">
+                <dt class="text-muted-foreground">监考服务地址</dt>
+                <dd class="mt-1 break-all font-mono text-muted-foreground">{{ displayedContest.api_base_url }}</dd>
+              </div>
+            </dl>
+
+            <!-- 底部独立危险区域 -->
+            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <div class="select-none space-y-0.5 text-xs">
+                <p class="font-medium text-foreground">删除赛事</p>
+                <p class="text-muted-foreground">永久移除本场赛事及其关联名单、会话与截图数据。</p>
+              </div>
+              <button
+                type="button"
+                class="contest-button-danger"
+                @click="deleteDialogOpen = true; deleteConfirmInput = ''"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+                删除赛事
+              </button>
             </div>
           </template>
 
           <!-- TAB 2：参赛名单完整管理 -->
           <template v-else-if="section === 'teams'">
-            <div
+            <p
               v-if="displayedContest.allow_unregistered_participants"
-              class="select-none flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300"
+              class="select-none flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
             >
-              <UserPlus class="h-4 w-4 shrink-0" />
-              <span>已开启「允许所有未录入人员参加」：未在下方名单中的工作坊用户亦可直接登录客户端参赛，系统会自动生成「未录入」参赛记录。</span>
-            </div>
+              <UserPlus class="h-3.5 w-3.5 shrink-0 text-foreground" />
+              <span>当前已开启「允许所有未录入人员参加」，未在下方名单中的工作坊用户登录客户端后将自动登记。</span>
+            </p>
 
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-1.5">
-                <button type="button" class="contest-button-primary h-8" @click="openAddTeam">
+                <button type="button" class="contest-button-primary" @click="openAddTeam">
                   <Plus class="h-3.5 w-3.5" />
                   新增队伍
                 </button>
                 <button
                   type="button"
-                  class="contest-button h-8"
+                  class="contest-button"
                   :aria-expanded="showImport"
                   @click="showImport = !showImport; teamEditorOpen = false"
                 >
@@ -1005,7 +988,7 @@ async function saveConsent() {
                 </button>
                 <button
                   type="button"
-                  class="contest-button h-8"
+                  class="contest-button"
                   :disabled="!teams.length"
                   @click="exportTeamsCsv"
                 >
@@ -1013,7 +996,7 @@ async function saveConsent() {
                   导出 CSV
                 </button>
               </div>
-              <button type="button" class="contest-button-ghost h-8" :disabled="loadingTeams" @click="loadTeams()">
+              <button type="button" class="contest-button-ghost" :disabled="loadingTeams" @click="loadTeams()">
                 <RefreshCw class="h-3.5 w-3.5" :class="loadingTeams && 'animate-spin'" />
                 刷新
               </button>
@@ -1022,7 +1005,7 @@ async function saveConsent() {
             <!-- 单支队伍新增 / 编辑表单 -->
             <form
               v-if="teamEditorOpen"
-              class="space-y-3.5 rounded-xl border border-foreground/25 bg-muted/25 p-4"
+              class="space-y-3.5 rounded-lg border border-border bg-muted/20 p-4"
               @submit.prevent="saveSingleTeam"
             >
               <div class="flex items-center justify-between">
@@ -1053,7 +1036,7 @@ async function saveConsent() {
 
               <div class="space-y-2 border-t border-border/70 pt-3">
                 <div class="flex items-center justify-between">
-                  <span class="select-none text-xs font-medium text-muted-foreground">其他队员（选填）</span>
+                  <span class="select-none text-xs text-muted-foreground">其他队员（选填）</span>
                   <button type="button" class="contest-button h-7 px-2 text-[11px]" @click="addExtraMember">
                     <Plus class="h-3 w-3" />
                     添加队员
@@ -1074,22 +1057,22 @@ async function saveConsent() {
 
               <p v-if="teamFormError" class="text-xs text-destructive" role="alert">{{ teamFormError }}</p>
               <div class="flex gap-2">
-                <button type="submit" class="contest-button-primary h-8" :disabled="savingTeam">
+                <button type="submit" class="contest-button-primary" :disabled="savingTeam">
                   {{ savingTeam ? '正在保存…' : editingTeamId ? '保存修改' : '确认新增' }}
                 </button>
-                <button type="button" class="contest-button h-8" @click="teamEditorOpen = false">取消</button>
+                <button type="button" class="contest-button" @click="teamEditorOpen = false">取消</button>
               </div>
             </form>
 
             <!-- 智能批量导入面板 -->
-            <form v-if="showImport" class="space-y-3 rounded-xl border border-border bg-muted/25 p-4" @submit.prevent="importTeams">
+            <form v-if="showImport" class="space-y-3 rounded-lg border border-border bg-muted/20 p-4" @submit.prevent="importTeams">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="select-none text-xs font-semibold">批量导入队伍（支持逗号 / 制表符分隔，自动跳过表头）</span>
+                <span class="select-none text-xs font-semibold">批量导入队伍（逗号或制表符分隔，自动跳过表头）</span>
                 <div class="flex items-center gap-1.5">
                   <button type="button" class="contest-button h-7 px-2 text-[11px]" @click="fillSampleCsv">填入示例</button>
                   <label class="contest-button h-7 cursor-pointer px-2 text-[11px]">
                     <FileUp class="h-3 w-3" />
-                    选择 CSV 文件
+                    选择 CSV
                     <input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" class="hidden" @change="handleCsvFileUpload" />
                   </label>
                 </div>
@@ -1099,14 +1082,14 @@ async function saveConsent() {
                 v-model="bulkCsv"
                 rows="5"
                 placeholder="每行填写：队号,队名,队长学号,队长姓名（可直接从 Excel 复制粘贴）"
-                class="block w-full rounded-md border border-input bg-background p-3 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                class="block w-full rounded-md border border-input bg-background p-3 font-mono text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 :disabled="importing"
                 required
               />
 
               <div v-if="bulkCsv.trim()" class="select-none flex flex-wrap items-center gap-3 text-xs">
-                <span class="text-emerald-700 dark:text-emerald-400">
-                  已解析 <strong>{{ parsedImportPreview.rows.length }}</strong> 支有效队伍
+                <span class="text-muted-foreground">
+                  已解析 <strong class="text-foreground">{{ parsedImportPreview.rows.length }}</strong> 支有效队伍
                 </span>
                 <span v-if="parsedImportPreview.errors.length" class="text-destructive">
                   {{ parsedImportPreview.errors.length }} 行格式有误：{{ parsedImportPreview.errors[0] }}
@@ -1117,12 +1100,12 @@ async function saveConsent() {
               <div class="flex gap-2">
                 <button
                   type="submit"
-                  class="contest-button-primary h-8"
+                  class="contest-button-primary"
                   :disabled="importing || !parsedImportPreview.rows.length || parsedImportPreview.errors.length > 0"
                 >
                   {{ importing ? '正在导入…' : `确认导入 (${parsedImportPreview.rows.length})` }}
                 </button>
-                <button type="button" class="contest-button h-8" @click="showImport = false">取消</button>
+                <button type="button" class="contest-button" @click="showImport = false">取消</button>
               </div>
             </form>
 
@@ -1152,41 +1135,28 @@ async function saveConsent() {
             <p v-else-if="loadingTeams" class="select-none py-6 text-center text-xs text-muted-foreground" role="status">正在读取参赛名单…</p>
             <template v-else>
               <p class="select-none text-xs text-muted-foreground" role="status">
-                共显示 <strong class="font-mono text-foreground">{{ filteredTeams.length }}</strong> / {{ teams.length }} 支队伍 · {{ memberCount }} 人
+                共显示 {{ filteredTeams.length }} / {{ teams.length }} 支队伍 · {{ memberCount }} 人
               </p>
 
-              <div v-if="filteredTeams.length" class="divide-y divide-border/70 rounded-xl border border-border">
+              <div v-if="filteredTeams.length" class="divide-y divide-border rounded-lg border border-border">
                 <article
                   v-for="team in filteredTeams"
                   :key="team.id"
-                  class="flex flex-wrap items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/25"
+                  class="flex flex-wrap items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/20"
                 >
-                  <div class="min-w-0 flex-1 space-y-1.5">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">{{ team.team_code }}</code>
-                      <h4 class="break-words text-sm font-medium text-foreground">{{ team.team_name }}</h4>
-                      <span
-                        v-if="team.is_auto_registered"
-                        class="select-none rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300"
-                      >
-                        未录入自动登记
-                      </span>
-                      <span
-                        v-if="team.has_session"
-                        class="select-none rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
-                      >
-                        已绑定设备
-                      </span>
+                  <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex flex-wrap items-center gap-2 text-sm">
+                      <span class="font-mono text-xs text-muted-foreground">{{ team.team_code }}</span>
+                      <h4 class="break-words font-medium text-foreground">{{ team.team_name }}</h4>
+                      <span v-if="team.is_auto_registered" class="select-none text-[11px] text-muted-foreground">· 未录入</span>
+                      <span v-if="team.has_session" class="select-none text-[11px] text-muted-foreground">· 已绑定</span>
                     </div>
 
                     <ul class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                       <li v-for="member in team.roster" :key="member.student_id" class="flex items-center gap-1.5">
-                        <span class="font-medium text-foreground/90">{{ member.display_name }}</span>
+                        <span class="text-foreground/90">{{ member.display_name }}</span>
                         <span class="font-mono text-[11px] text-muted-foreground">{{ member.student_id }}</span>
-                        <span
-                          class="select-none rounded px-1 py-0.2 text-[10px]"
-                          :class="member.role === 'captain' ? 'bg-primary/10 text-foreground font-medium' : 'bg-muted text-muted-foreground'"
-                        >
+                        <span class="select-none text-[10px] text-muted-foreground">
                           {{ member.role === 'captain' ? '队长' : '队员' }}
                         </span>
                       </li>
@@ -1194,27 +1164,22 @@ async function saveConsent() {
                   </div>
 
                   <div class="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                      @click="openEditTeam(team)"
-                    >
-                      <Pencil class="h-3 w-3" />
+                    <button type="button" class="contest-button h-7 px-2 text-[11px]" @click="openEditTeam(team)">
                       编辑
                     </button>
                     <button
                       type="button"
-                      class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                      class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:text-destructive disabled:opacity-50"
                       :disabled="deletingTeamId === team.id"
                       title="删除队伍"
                       @click="removeTeam(team)"
                     >
-                      <Trash2 class="h-3.5 w-3.5" />
+                      <Trash2 class="h-3 w-3" />
                     </button>
                   </div>
                 </article>
               </div>
-              <p v-else class="select-none rounded-xl border border-border py-10 text-center text-xs text-muted-foreground">
+              <p v-else class="select-none rounded-lg border border-border py-10 text-center text-xs text-muted-foreground">
                 {{ teams.length ? '没有符合筛选条件的队伍或成员' : '暂未登记参赛队伍，可点击上方「新增队伍」或「批量导入」' }}
               </p>
             </template>
@@ -1222,31 +1187,23 @@ async function saveConsent() {
 
           <!-- TAB 3：监考规则与须知 -->
           <template v-else>
-            <!-- 受限应用检测规则 -->
-            <div class="space-y-3 rounded-xl border border-border bg-background/40 p-4">
+            <div class="space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="select-none">
                   <h3 class="text-sm font-semibold">桌面受限应用检测规则</h3>
                   <p class="mt-0.5 text-xs text-muted-foreground">匹配桌面可见窗口的进程名或窗口标题关键词（不区分大小写）。</p>
                 </div>
-                <button type="button" class="contest-button-primary h-8" :disabled="savingRules" @click="saveRules">
+                <button type="button" class="contest-button-primary" :disabled="savingRules" @click="saveRules">
                   {{ savingRules ? '正在保存…' : '保存检测规则' }}
                 </button>
               </div>
 
-              <div v-for="rule in rulesDraft" :key="rule.id" class="space-y-3 rounded-lg border border-border bg-card p-3.5">
+              <div v-for="rule in rulesDraft" :key="rule.id" class="space-y-3 rounded-lg border border-border p-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2">
-                    <span class="select-none text-xs font-semibold text-foreground">{{ rule.label }}</span>
-                    <span
-                      class="select-none rounded px-1.5 py-0.5 text-[10px] font-medium"
-                      :class="
-                        rule.severity === 'violation'
-                          ? 'bg-destructive/15 text-destructive'
-                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                      "
-                    >
-                      {{ rule.severity === 'violation' ? '违规拦截' : '窗口提醒' }}
+                  <div class="flex items-center gap-2 text-xs">
+                    <span class="select-none font-semibold text-foreground">{{ rule.label }}</span>
+                    <span class="select-none text-muted-foreground">
+                      · {{ rule.severity === 'violation' ? '违规拦截' : '窗口提醒' }}
                     </span>
                   </div>
                   <code class="font-mono text-[10px] text-muted-foreground">{{ rule.id }}</code>
@@ -1254,12 +1211,12 @@ async function saveConsent() {
 
                 <!-- 进程名关键词 -->
                 <div class="space-y-1.5">
-                  <span class="select-none block text-[11px] font-medium text-muted-foreground">进程名关键词（{{ rule.process_patterns.length }}）</span>
+                  <span class="select-none block text-[11px] text-muted-foreground">进程名关键词（{{ rule.process_patterns.length }}）</span>
                   <div class="flex flex-wrap gap-1.5">
                     <span
                       v-for="kw in rule.process_patterns"
                       :key="kw"
-                      class="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px]"
+                      class="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px]"
                     >
                       {{ kw }}
                       <button type="button" class="text-muted-foreground hover:text-destructive" @click="removeRuleKeyword(rule, 'process_patterns', kw)">
@@ -1280,12 +1237,12 @@ async function saveConsent() {
 
                 <!-- 窗口标题关键词 -->
                 <div class="space-y-1.5 border-t border-border/60 pt-2.5">
-                  <span class="select-none block text-[11px] font-medium text-muted-foreground">窗口标题关键词（{{ rule.title_patterns.length }}）</span>
+                  <span class="select-none block text-[11px] text-muted-foreground">窗口标题关键词（{{ rule.title_patterns.length }}）</span>
                   <div class="flex flex-wrap gap-1.5">
                     <span
                       v-for="kw in rule.title_patterns"
                       :key="kw"
-                      class="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px]"
+                      class="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px]"
                     >
                       {{ kw }}
                       <button type="button" class="text-muted-foreground hover:text-destructive" @click="removeRuleKeyword(rule, 'title_patterns', kw)">
@@ -1307,13 +1264,13 @@ async function saveConsent() {
             </div>
 
             <!-- 参赛须知文本编辑 -->
-            <div class="space-y-3 rounded-xl border border-border bg-background/40 p-4">
+            <div class="space-y-3 border-t border-border pt-5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="select-none">
                   <h3 class="text-sm font-semibold">参赛须知文本</h3>
                   <p class="mt-0.5 text-xs text-muted-foreground">写入签名赛事配置并留存于参赛凭证中。</p>
                 </div>
-                <button type="button" class="contest-button-primary h-8" :disabled="savingConsent" @click="saveConsent">
+                <button type="button" class="contest-button-primary" :disabled="savingConsent" @click="saveConsent">
                   {{ savingConsent ? '正在保存…' : '保存参赛须知' }}
                 </button>
               </div>
@@ -1327,7 +1284,7 @@ async function saveConsent() {
                   <textarea
                     v-model="consentTextDraft"
                     rows="4"
-                    class="block w-full rounded-md border border-input bg-background p-3 text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    class="block w-full rounded-md border border-input bg-background p-3 text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 </label>
               </div>
@@ -1341,7 +1298,7 @@ async function saveConsent() {
           <ArrowLeft class="h-3.5 w-3.5" />
           返回赛事列表
         </button>
-        <p class="select-none text-sm text-muted-foreground">请从左侧列表选择赛事，或点击「新建赛事」创建一场比赛。</p>
+        <p class="select-none text-sm text-muted-foreground">请从左侧列表选择赛事，或点击「新建」创建一场比赛。</p>
       </div>
     </section>
 
@@ -1351,15 +1308,15 @@ async function saveConsent() {
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       @click.self="deleteDialogOpen = false"
     >
-      <div class="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 shadow-2xl">
+      <div class="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-5 shadow-xl">
         <div class="select-none space-y-1">
-          <h3 class="text-base font-semibold text-destructive">确认删除赛事</h3>
+          <h3 class="text-sm font-semibold text-destructive">确认删除赛事</h3>
           <p class="text-xs leading-relaxed text-muted-foreground">
             此操作将永久删除赛事「<strong class="text-foreground">{{ displayedContest.title }}</strong>」及其全部参赛名单、设备会话、屏幕截图和归档凭证，且无法恢复。
           </p>
         </div>
         <label class="block space-y-1.5 text-xs">
-          <span>请输入赛事标识 <code class="select-text rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{{ displayedContest.slug }}</code> 以确认删除：</span>
+          <span>请输入赛事标识 <code class="select-text font-mono text-foreground">{{ displayedContest.slug }}</code> 以确认删除：</span>
           <input
             v-model="deleteConfirmInput"
             class="contest-input font-mono text-xs"
