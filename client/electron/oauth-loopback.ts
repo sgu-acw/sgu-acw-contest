@@ -44,24 +44,24 @@ export async function runWorkshopOAuthLoopback(params: {
       const finishHtml = (title: string, body: string) => {
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
         res.end(
-          `<!doctype html><html lang="zh-CN"><body style="font-family:system-ui;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:420px;padding:24px;border:1px solid #334155;border-radius:12px;background:#1e293b"><h2 style="margin:0 0 8px">${title}</h2><p style="margin:0;color:#94a3b8;font-size:14px">${body}</p></div></body></html>`,
+          `<!doctype html><html lang="zh-CN"><body style="font-family:system-ui;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;user-select:none;-webkit-user-select:none"><div style="max-width:420px;padding:24px;border:1px solid #334155;border-radius:12px;background:#1e293b"><h2 style="margin:0 0 8px">${title}</h2><p style="margin:0;color:#94a3b8;font-size:14px">${body}</p></div></body></html>`,
         )
       }
 
       if (err && returnedState === state) {
-        finishHtml('授权已取消', '你可以关闭此标签页并返回校赛客户端。')
+        finishHtml('授权已取消', '您可关闭此页面并返回竞赛客户端。')
         cleanup()
-        reject(new Error(`工作坊 OAuth 授权失败：${err}`))
+        reject(new Error('工作坊授权已取消'))
         return
       }
       if (!code || returnedState !== state) {
-        finishHtml('授权校验失败', '缺少授权码或 state 不一致，请返回客户端重试。')
+        finishHtml('授权校验失败', '授权凭证无效或已过期，请返回竞赛客户端重新登录。')
         cleanup()
-        reject(new Error('OAuth 回调缺少授权码或 state 不匹配'))
+        reject(new Error('工作坊授权校验失败，请重新发起登录'))
         return
       }
 
-      finishHtml('工作坊认证成功', '正在绑定队长参赛机，请返回校赛客户端窗口。')
+      finishHtml('身份验证成功', '已完成工作坊账号认证，请返回竞赛客户端继续操作。')
       const port = (server.address() as AddressInfo).port
       const redirectUri = `http://127.0.0.1:${port}/callback`
       cleanup()
@@ -91,7 +91,7 @@ export async function runWorkshopOAuthLoopback(params: {
       const authUrl = `${params.workshopPublicUrl.replace(/\/+$/, '')}/oauth/authorize?${query.toString()}`
       timer = setTimeout(() => {
         cleanup()
-        reject(new Error('等待工作坊 OAuth 授权超时，请重新点击登录'))
+        reject(new Error('等待工作坊授权超时，请重新发起登录'))
       }, params.timeoutMs ?? 180_000)
       void shell.openExternal(authUrl).catch((error) => {
         cleanup()

@@ -104,7 +104,7 @@ def bind_client_session(
     if team is None:
         raise HTTPException(
             status_code=403,
-            detail="仅限已登记队伍的队长账号登录并绑定参赛机，请确认学号是否为本队队长",
+            detail="仅限已报名队伍的队长账号登录绑定，请确认当前账号是否为本队队长",
         )
     assert team.id is not None
 
@@ -119,18 +119,13 @@ def bind_client_session(
     now = utcnow()
 
     if existing is not None:
-        # 若传了 resume_session_id 但与本队实际 session_id 不匹配，明确拦截
-        if payload.resume_session_id and payload.resume_session_id != existing.session_id:
-            raise HTTPException(
-                status_code=409, detail="提供的 session_id 与本队已绑定的会话不匹配"
-            )
         if existing.machine_id != payload.machine_id and not existing.machine_released:
             host_label = existing.hostname or existing.machine_id
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"队伍 {team.team_code} 已在另一台设备（{host_label}）"
-                    "绑定参赛环境；单队仅限队长单机登录。若需更换故障设备请联系现场监考释放。"
+                    f"队伍 {team.team_code} 已绑定至其他设备（{host_label}），"
+                    "每支队伍仅限一台参赛设备。如需更换设备，请联系现场监考人员解除原设备绑定。"
                 ),
             )
 
@@ -163,7 +158,13 @@ def bind_client_session(
             "signed_policy": build_signed_policy(contest),
         }
 
-    session_id = payload.resume_session_id or str(uuid4())
+    session_id = str(uuid4())
+    if payload.resume_session_id:
+        taken = db.exec(
+            select(ContestSession).where(ContestSession.session_id == payload.resume_session_id)
+        ).first()
+        if taken is None:
+            session_id = payload.resume_session_id
     session = ContestSession(
         session_id=session_id,
         token_hash=hash_token(raw_token),
@@ -216,7 +217,7 @@ def read_contest_password(
     if contest is None or utcnow() >= as_utc(contest.end_at):
         raise HTTPException(status_code=409, detail="比赛已结束")
     if not contest.contest_password:
-        raise HTTPException(status_code=404, detail="监考员尚未设置牛客参赛密码")
+        raise HTTPException(status_code=404, detail="赛事尚未配置参赛密码，请联系现场监考人员")
     response.headers["Cache-Control"] = "no-store"
     return {"contest_password": contest.contest_password}
 

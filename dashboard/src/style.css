@@ -77,6 +77,24 @@
     @apply bg-background text-foreground antialiased selection:bg-primary/15;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+
+  button,
+  summary,
+  nav,
+  header,
+  th,
+  label,
+  dt,
+  legend {
+    @apply select-none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
 }
 
 @layer components {

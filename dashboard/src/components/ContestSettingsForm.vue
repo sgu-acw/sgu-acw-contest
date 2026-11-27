@@ -79,7 +79,18 @@ const hasChanges = computed(() =>
 async function save() {
   if (saving.value || (contest && !hasChanges.value)) return
   if (screenshotEditable.value && screenshot.enabled && !screenshotTiming.value) {
-    error.value = '请填写有效的截图间隔和随机浮动时间'
+    error.value = '请填写有效的截图间隔与随机浮动时间'
+    return
+  }
+  try {
+    const apiUrl = new URL(form.api_base_url.trim())
+    const host = apiUrl.hostname.toLowerCase()
+    if (host === 'nowcoder.com' || host.endsWith('.nowcoder.com')) {
+      error.value = '「监考服务地址」不能填写牛客网址，请将牛客链接填写至「牛客比赛地址」'
+      return
+    }
+  } catch {
+    error.value = '请填写有效的监考服务地址'
     return
   }
   error.value = ''
@@ -121,16 +132,16 @@ async function save() {
   <form class="space-y-5" @submit.prevent="save">
     <fieldset :disabled="saving" class="grid min-w-0 gap-4 sm:grid-cols-2">
       <label class="space-y-1.5 text-sm">
-        <span>比赛名称</span>
+        <span>赛事名称</span>
         <input v-model="form.title" class="contest-input" maxlength="128" required />
       </label>
       <label v-if="!contest" class="space-y-1.5 text-sm">
-        <span>比赛代码</span>
-        <input v-model="slug" class="contest-input font-mono" placeholder="例如 2026-campus" pattern="[a-z0-9][a-z0-9_\-]{1,63}" required />
+        <span>赛事标识</span>
+        <input v-model="slug" class="contest-input font-mono" placeholder="例如 2026-spring" pattern="[a-z0-9][a-z0-9_\-]{1,63}" required />
       </label>
       <label class="space-y-1.5 text-sm sm:col-span-2">
-        <span>比赛入口</span>
-        <input v-model="form.contest_url" class="contest-input" type="url" maxlength="512" required />
+        <span>牛客比赛地址</span>
+        <input v-model="form.contest_url" class="contest-input" type="url" maxlength="512" placeholder="例如 https://ac.nowcoder.com/acm/contest/12345" required />
       </label>
       <label class="min-w-0 space-y-1.5 text-sm">
         <span>牛客参赛密码（选填）</span>
@@ -152,19 +163,20 @@ async function save() {
         </select>
       </label>
       <label class="space-y-1.5 text-sm">
-        <span>断网后进入离线模式</span>
+        <span>断网应急降级策略</span>
         <select v-model="form.fallback" class="contest-input">
-          <option value="pin">需要应急口令</option>
-          <option value="open">允许直接进入</option>
+          <option value="pin">需验证应急口令</option>
+          <option value="open">允许直接切换</option>
         </select>
       </label>
       <label class="space-y-1.5 text-sm">
         <span>{{ contest?.has_unlock_pin ? '更换应急口令' : '设置应急口令' }}</span>
-        <input v-model="pin" class="contest-input" type="password" autocomplete="new-password" minlength="4" maxlength="32" :required="needsPin" :placeholder="contest?.has_unlock_pin ? '留空保留当前口令' : '4–32 个字符'" />
+        <input v-model="pin" class="contest-input" type="password" autocomplete="new-password" minlength="4" maxlength="32" :required="needsPin" :placeholder="contest?.has_unlock_pin ? '留空则保留当前口令' : '4–32 个字符'" />
       </label>
       <label class="space-y-1.5 text-sm">
         <span>监考服务地址</span>
         <input v-model="form.api_base_url" class="contest-input" type="url" maxlength="256" required />
+        <span class="block text-xs text-muted-foreground">默认使用当前监考服务域名，非特殊部署无需修改。</span>
       </label>
       <label class="space-y-1.5 text-sm">
         <span>心跳间隔（秒）</span>
@@ -187,7 +199,7 @@ async function save() {
       class="min-w-0 scroll-mt-20 space-y-3 rounded-md border border-border px-4 pb-4 pt-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <legend class="px-1 font-semibold">定时截图</legend>
-      <p v-if="!screenshotEditable" class="text-muted-foreground">定时截图适用于在线监考模式。</p>
+      <p v-if="!screenshotEditable" class="select-none text-muted-foreground">定时截图仅适用于在线监考模式。</p>
       <template v-else>
         <label class="flex min-h-11 items-center gap-2">
           <input v-model="screenshot.enabled" type="checkbox" class="h-4 w-4 shrink-0 accent-primary" />
@@ -202,19 +214,18 @@ async function save() {
             <span>随机浮动（秒）</span>
             <input v-model.number="screenshot.jitter_sec" class="contest-input" type="number" min="0" max="300" required />
           </label>
-          <p v-if="screenshotTiming" class="text-muted-foreground sm:col-span-2" aria-live="polite">
-            预计每 {{ screenshotTiming.min === screenshotTiming.max ? screenshotTiming.min : `${screenshotTiming.min}–${screenshotTiming.max}` }} 秒抓拍一次。
-            随机浮动设为 0 时使用固定间隔。
+          <p v-if="screenshotTiming" class="select-none text-muted-foreground sm:col-span-2" aria-live="polite">
+            预计每 {{ screenshotTiming.min === screenshotTiming.max ? screenshotTiming.min : `${screenshotTiming.min}–${screenshotTiming.max}` }} 秒抓拍一次；随机浮动设为 0 时按固定间隔执行。
           </p>
         </div>
-        <p class="text-muted-foreground">选手同意参赛须知并绑定在线会话后开始计时。已进入比赛的客户端需重新选择赛事并登录，才能应用新设置。</p>
+        <p class="select-none text-muted-foreground">选手绑定在线会话后生效；已登录的客户端需重新加载赛事后应用最新配置。</p>
       </template>
     </fieldset>
 
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <div class="flex flex-wrap gap-2">
       <button type="submit" class="contest-button-primary" :disabled="saving || (!!contest && !hasChanges)">
-        {{ saving ? '正在保存…' : contest ? '保存更改' : '创建比赛' }}
+        {{ saving ? '正在保存…' : contest ? '保存配置' : '创建赛事' }}
       </button>
       <button type="button" class="contest-button" :disabled="saving" @click="emit('cancel')">取消</button>
     </div>

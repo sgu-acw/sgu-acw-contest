@@ -197,7 +197,7 @@ onMounted(async () => {
             算法竞赛工作坊
           </a>
           <span class="text-border">/</span>
-          <span>校赛监考</span>
+          <span>竞赛监考</span>
         </div>
 
         <div class="flex items-center gap-2">
@@ -253,17 +253,17 @@ onMounted(async () => {
     </header>
 
     <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <div v-if="checking" class="flex items-center justify-center gap-2 py-20 text-sm text-muted-foreground">
+      <div v-if="checking" class="select-none flex items-center justify-center gap-2 py-20 text-sm text-muted-foreground">
         <Loader2 class="h-4 w-4 animate-spin" />
-        正在确认身份…
+        正在验证身份…
       </div>
 
       <!-- 登录卡片：克制、居中、单焦点 -->
       <div v-else-if="!proctor" class="mx-auto mt-10 max-w-sm rounded-lg border border-border bg-card p-6 shadow-sm space-y-5">
-        <div class="space-y-1">
-          <h1 class="text-lg font-semibold tracking-tight">监考工作台</h1>
+        <div class="select-none space-y-1">
+          <h1 class="text-lg font-semibold tracking-tight">竞赛监考工作台</h1>
           <p class="text-xs leading-relaxed text-muted-foreground">
-            使用工作坊管理员账号登录，管理赛事配置、查看实时机位状态与核验赛后凭证。
+            请使用工作坊管理员账号登录，以管理赛事配置、监控参赛设备状态并核验赛后凭证。
           </p>
         </div>
 
@@ -282,7 +282,7 @@ onMounted(async () => {
           @click="startWorkshopOAuth"
         >
           <KeyRound class="h-4 w-4" />
-          使用工作坊管理员登录
+          使用工作坊管理员账号登录
         </button>
 
         <div v-if="oauthMeta?.dev_login_enabled !== false" class="border-t border-border/60 pt-4">
@@ -292,15 +292,15 @@ onMounted(async () => {
             class="w-full text-center text-xs text-muted-foreground hover:text-foreground"
             @click="showLocalLogin = true"
           >
-            工作坊不可用？使用本地应急口令登录
+            工作坊服务不可用时，使用应急口令登录
           </button>
           <form v-else class="space-y-3" @submit.prevent="submitDevLogin">
             <label class="block space-y-1 text-xs">
-              <span class="font-medium text-foreground">本地应急口令</span>
+              <span class="font-medium text-foreground">监考应急口令</span>
               <input
                 v-model="devPassword"
                 type="password"
-                placeholder="输入服务器配置的应急口令"
+                placeholder="请输入服务端配置的应急口令"
                 class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                 required
               />
@@ -319,7 +319,7 @@ onMounted(async () => {
       <div v-else class="space-y-6">
         <div class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <h1 class="text-xl font-semibold tracking-tight">监考工作台</h1>
+            <h1 class="select-none text-xl font-semibold tracking-tight">竞赛监考工作台</h1>
           </div>
 
           <nav

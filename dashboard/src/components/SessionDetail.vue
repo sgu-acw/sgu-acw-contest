@@ -194,6 +194,32 @@ interface PresentedEvent {
   rawDetail: Record<string, unknown>
 }
 
+function presenceReasonLabel(reason: string): string {
+  const map: Record<string, string> = {
+    active: '正常在场',
+    resumed: '恢复会话',
+    suspended: '系统休眠',
+    exited: '主动退出',
+    standalone: '离线模式',
+  }
+  return map[reason] || reason
+}
+
+function exitReasonLabel(reason: unknown): string {
+  const map: Record<string, string> = {
+    user_requested_safe_exit: '主动点击退出',
+    window_close_confirmed: '关闭窗口确认退出',
+  }
+  const key = String(reason || '')
+  return map[key] || key
+}
+
+function modeText(mode: unknown): string {
+  if (mode === 'assisted') return '在线监考'
+  if (mode === 'standalone') return '离线模式'
+  return String(mode || '')
+}
+
 function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
   const d = ev.detail || {}
   const timeShort = (() => {
@@ -238,9 +264,9 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'navigation',
         tone: 'warn',
-        title: d.kind === 'popup' ? '拦截非法弹窗' : '拦截非比赛页面跳转',
+        title: d.kind === 'popup' ? '拦截非赛事弹窗' : '拦截非赛事页面访问',
         subject: String(d.url || ''),
-        subtext: '内嵌浏览器已阻止访问白名单外页面',
+        subtext: '内置浏览器已阻止访问白名单外页面',
       }
     case 'SCREENSHOT_CAPTURED': {
       const kb = typeof d.bytes_length === 'number' ? `${Math.round(d.bytes_length / 1024)} KB` : ''
@@ -249,7 +275,7 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'screenshots',
         tone: 'info',
-        title: `完成屏幕截图（${mode}）`,
+        title: `完成屏幕抓拍（${mode}）`,
         subject: kb,
         subtext: d.sha256 ? `摘要 ${String(d.sha256).slice(0, 14)}…` : '',
       }
@@ -259,16 +285,18 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'offline',
         tone: 'danger',
-        title: '与监考服务端断连，浏览器已自动锁定',
+        title: '监考服务连接中断，页面已自动锁定',
         subject: '',
-        subtext: d.reason ? `原因：${String(d.reason)}` : '',
+        subtext: d.reason
+          ? `原因：${d.reason === 'heartbeat_unreachable' ? '无法连接监考服务' : String(d.reason)}`
+          : '',
       }
     case 'OFFLINE_UNLOCKED':
       return {
         ...base,
         category: 'offline',
         tone: d.reason === 'standalone_fallback' ? 'warn' : 'info',
-        title: d.reason === 'standalone_fallback' ? '凭应急通道切入单机模式解锁' : '恢复连线，浏览器自动解锁',
+        title: d.reason === 'standalone_fallback' ? '通过应急通道切换至离线模式并解除锁定' : '网络恢复，已自动解除锁定',
         subject: typeof d.offline_ms === 'number' ? `离网 ${formatDurationMs(d.offline_ms)}` : '',
         subtext: '',
       }
@@ -277,8 +305,8 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'offline',
         tone: 'warn',
-        title: '切入线下单机应急模式',
-        subject: d.fallback === 'pin' ? 'PIN 校验通过' : '开放降级',
+        title: '切换至离线应急模式',
+        subject: d.fallback === 'pin' ? '应急口令校验通过' : '允许直接降级',
         subtext: '',
       }
     case 'EMERGENCY_PIN_VERIFIED':
@@ -286,7 +314,7 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'offline',
         tone: 'warn',
-        title: '现场应急口令核验通过',
+        title: '现场应急口令校验通过',
         subject: '',
         subtext: '',
       }
@@ -295,7 +323,7 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: d.bypassed ? 'offline' : 'session',
         tone: d.bypassed ? 'warn' : 'info',
-        title: d.bypassed ? '使用监考豁免进入比赛浏览器' : '通过赛前环境检查',
+        title: d.bypassed ? '使用赛前豁免进入竞赛浏览器' : '通过赛前环境检查',
         subject: d.bypass_source === 'proctor_session' ? '单机豁免' : d.bypass_source === 'contest_policy' ? '赛事策略豁免' : '',
         subtext: typeof d.visible_count === 'number' ? `进入时共 ${d.visible_count} 个可见窗口` : '',
       }
@@ -306,14 +334,14 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         tone: 'warn',
         title: '选手退出客户端',
         subject: '',
-        subtext: d.reason ? `来源：${String(d.reason)}` : '',
+        subtext: d.reason ? `来源：${exitReasonLabel(d.reason)}` : '',
       }
     case 'CLIENT_EXIT_REQUESTED':
       return {
         ...base,
         category: 'session',
         tone: 'neutral',
-        title: '点击关闭窗口（弹出确认提醒）',
+        title: '触发退出确认弹窗',
         subject: '',
         subtext: '',
       }
@@ -322,8 +350,8 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'session',
         tone: 'info',
-        title: '绑定队长机并开始比赛',
-        subject: String(d.mode || ''),
+        title: '完成设备绑定并开始参赛',
+        subject: modeText(d.mode),
         subtext: '',
       }
     case 'SESSION_RESUMED':
@@ -331,7 +359,7 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'session',
         tone: 'info',
-        title: '重新登录并恢复原会话',
+        title: '重新登录并恢复参赛会话',
         subject: '',
         subtext: '',
       }
@@ -349,9 +377,36 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
         ...base,
         category: 'session',
         tone: 'neutral',
-        title: '导出本地防篡改参赛凭证',
+        title: '导出本地参赛凭证',
         subject: String(d.filename || ''),
         subtext: '',
+      }
+    case 'POLICY_LOADED':
+      return {
+        ...base,
+        category: 'session',
+        tone: 'neutral',
+        title: '加载并校验赛事配置',
+        subject: modeText(d.mode),
+        subtext: '',
+      }
+    case 'CONSENT_ACCEPTED':
+      return {
+        ...base,
+        category: 'session',
+        tone: 'neutral',
+        title: '确认参赛须知',
+        subject: d.consent_version ? `版本 ${String(d.consent_version)}` : '',
+        subtext: '',
+      }
+    case 'PRESENCE_INTERVAL':
+      return {
+        ...base,
+        category: 'session',
+        tone: 'neutral',
+        title: '记录在场时段',
+        subject: typeof d.mono_duration_ms === 'number' ? formatDurationMs(d.mono_duration_ms) : '',
+        subtext: d.reason ? `类型：${presenceReasonLabel(String(d.reason))}` : '',
       }
     default:
       return {
@@ -408,7 +463,7 @@ async function requestManualShot() {
   const beforeCount = detail.value?.screenshots.length ?? 0
   try {
     await dashboardApi.requestScreenshot(props.sessionId)
-    shotNotice.value = '已向参赛机发送立即抓拍指令，正在等待回传…'
+    shotNotice.value = '已向参赛设备下发实时抓拍指令，正在等待画面回传…'
     activeTab.value = 'screenshots'
     let attempts = 0
     window.clearInterval(pollTimer)
@@ -420,13 +475,13 @@ async function requestManualShot() {
         window.clearInterval(pollTimer)
         selectedShotId.value = nowList[0].screenshot_id
         void ensureShotLoaded(nowList[0].screenshot_id)
-        shotNotice.value = '最新手动抓拍已回传'
+        shotNotice.value = '最新抓拍画面已回传'
         window.setTimeout(() => {
-          if (shotNotice.value === '最新手动抓拍已回传') shotNotice.value = ''
+          if (shotNotice.value === '最新抓拍画面已回传') shotNotice.value = ''
         }, 3000)
       } else if (attempts >= 8) {
         window.clearInterval(pollTimer)
-        shotNotice.value = '等待超时（若客户端已断网，指令将在 30 秒后自动过期）'
+        shotNotice.value = '暂未收到回传画面，若设备处于离线状态，该指令将在 30 秒后自动失效'
       }
     }, 2000)
   } catch (err) {
@@ -486,7 +541,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <p class="mt-0.5 font-mono text-[11px] text-muted-foreground">
-            session_id: {{ sessionId }}
+            <span class="select-none">会话编号：</span><span class="select-text">{{ sessionId }}</span>
           </p>
         </div>
 
@@ -536,19 +591,19 @@ onBeforeUnmount(() => {
       <!-- 紧凑 KPI 与 Tab 栏 -->
       <div v-if="detail" class="border-b border-border/70 bg-muted/20 px-5 pt-3">
         <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 pb-3 text-xs">
-          <span>
+          <span class="select-none">
             <span class="text-muted-foreground">本机在场</span>
             <strong class="ml-1.5 font-mono tabular-nums">{{ formatDurationMs(detail.session.client_mono_ms) }}</strong>
           </span>
-          <span>
+          <span class="select-none">
             <span class="text-muted-foreground">服务端心跳</span>
             <strong class="ml-1.5 font-mono tabular-nums">{{ formatDurationMs(detail.session.server_presence_ms) }}</strong>
           </span>
-          <span>
+          <span class="select-none">
             <span class="text-muted-foreground">可见窗口</span>
             <strong class="ml-1.5 font-mono tabular-nums">{{ (detail.session.visible_windows ?? []).length }}</strong>
           </span>
-          <span>
+          <span class="select-none">
             <span class="text-muted-foreground">哈希链</span>
             <strong
               class="ml-1.5 font-mono"
@@ -609,9 +664,9 @@ onBeforeUnmount(() => {
 
       <!-- 主内容区（按当前 Tab 专注呈现） -->
       <div class="flex-1 overflow-y-auto p-5">
-        <div v-if="loading" class="flex items-center gap-2 py-12 text-sm text-muted-foreground">
+        <div v-if="loading" class="select-none flex items-center gap-2 py-12 text-sm text-muted-foreground">
           <Loader2 class="h-4 w-4 animate-spin" />
-          正在读取机位记录…
+          正在加载设备记录…
         </div>
         <p v-else-if="error" class="text-sm text-destructive">{{ error }}</p>
 
@@ -670,7 +725,7 @@ onBeforeUnmount(() => {
                     <td class="px-3.5 py-2.5 font-mono text-[11px] text-muted-foreground">
                       {{ w.pid }}
                     </td>
-                    <td class="px-3.5 py-2.5 text-right whitespace-nowrap">
+                    <td class="select-none px-3.5 py-2.5 text-right whitespace-nowrap">
                       <span
                         v-if="w.match"
                         class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
@@ -838,9 +893,9 @@ onBeforeUnmount(() => {
               <span>{{ shotNotice }}</span>
             </div>
 
-            <div v-if="!currentShot" class="rounded-lg border border-border py-12 text-center space-y-2">
+            <div v-if="!currentShot" class="select-none rounded-lg border border-border py-12 text-center space-y-2">
               <p class="text-sm text-muted-foreground">暂无屏幕截图</p>
-              <p class="text-xs text-muted-foreground">点击右上角「立即抓拍」可对在线参赛机静默抓取一张实时画面。</p>
+              <p class="text-xs text-muted-foreground">点击右上角「立即抓拍」可获取在线参赛设备的实时桌面画面。</p>
             </div>
 
             <template v-else>
@@ -938,19 +993,19 @@ onBeforeUnmount(() => {
           <div v-else class="space-y-5">
             <div class="grid gap-3 sm:grid-cols-3">
               <div class="rounded-lg border border-border bg-muted/25 p-3.5">
-                <p class="text-[11px] text-muted-foreground">客户端单调在场时长</p>
+                <p class="select-none text-[11px] text-muted-foreground">客户端在场时长</p>
                 <p class="mt-1 font-mono text-lg font-semibold tabular-nums">
                   {{ formatDurationMs(detail.session.client_mono_ms) }}
                 </p>
               </div>
               <div class="rounded-lg border border-border bg-muted/25 p-3.5">
-                <p class="text-[11px] text-muted-foreground">服务端心跳观测时长</p>
+                <p class="select-none text-[11px] text-muted-foreground">服务端心跳观测时长</p>
                 <p class="mt-1 font-mono text-lg font-semibold tabular-nums">
                   {{ formatDurationMs(detail.session.server_presence_ms) }}
                 </p>
               </div>
               <div class="rounded-lg border border-border bg-muted/25 p-3.5">
-                <p class="text-[11px] text-muted-foreground">双轨差值（本机 − 心跳）</p>
+                <p class="select-none text-[11px] text-muted-foreground">双轨差值（本机 − 服务端）</p>
                 <p class="mt-1 font-mono text-lg font-semibold tabular-nums">
                   {{ formatDurationMs(Math.abs(detail.session.client_mono_ms - detail.session.server_presence_ms)) }}
                 </p>
@@ -958,7 +1013,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-2">
-              <p class="text-xs font-medium text-foreground">在场分段记录（{{ detail.presence_intervals.length }} 段）</p>
+              <p class="select-none text-xs font-medium text-foreground">在场分段记录（{{ detail.presence_intervals.length }} 段）</p>
               <div class="divide-y divide-border/60 rounded-lg border border-border text-xs">
                 <div
                   v-for="iv in detail.presence_intervals"
@@ -966,10 +1021,10 @@ onBeforeUnmount(() => {
                   class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
                 >
                   <span class="font-mono text-muted-foreground">{{ fmtTime(iv.started_at) }} → {{ iv.ended_at ? fmtTime(iv.ended_at) : '进行中' }}</span>
-                  <span class="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{{ iv.reason }}</span>
+                  <span class="select-none rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{{ presenceReasonLabel(iv.reason) }}</span>
                   <span class="font-mono font-medium">{{ formatDurationMs(iv.mono_duration_ms) }}</span>
                 </div>
-                <div v-if="!detail.presence_intervals.length" class="p-4 text-center text-muted-foreground">
+                <div v-if="!detail.presence_intervals.length" class="select-none p-4 text-center text-muted-foreground">
                   暂无分段记录
                 </div>
               </div>

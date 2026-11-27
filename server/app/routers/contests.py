@@ -47,7 +47,24 @@ def _validated_contest_url(url: str) -> str:
             return url.strip()
     except ValueError:
         pass
-    raise HTTPException(status_code=400, detail="请输入有效的 HTTP 或 HTTPS 比赛入口")
+    raise HTTPException(status_code=400, detail="请输入有效的 HTTP 或 HTTPS 比赛地址")
+
+
+def _validated_api_base_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="请输入有效的 HTTP 或 HTTPS 监考服务地址")
+    host = parsed.hostname.lower()
+    if host == "nowcoder.com" or host.endswith(".nowcoder.com"):
+        raise HTTPException(
+            status_code=400,
+            detail="监考服务地址不能填写牛客网址，请将牛客链接填写至「牛客比赛地址」",
+        )
+    return cleaned
 
 
 def _resolved_browser_policy(contest: Contest) -> dict[str, Any]:
@@ -212,7 +229,7 @@ def create_contest(
         end_at=end_at,
         mode=payload.mode,
         fallback=payload.fallback,
-        api_base_url=payload.api_base_url.strip().rstrip("/"),
+        api_base_url=_validated_api_base_url(payload.api_base_url),
         heartbeat_interval_sec=payload.heartbeat_interval_sec,
         window_scan_interval_sec=payload.window_scan_interval_sec,
         consent_version=payload.consent_version,
@@ -260,7 +277,7 @@ def update_contest(
     if payload.fallback is not None:
         contest.fallback = payload.fallback
     if payload.api_base_url is not None:
-        contest.api_base_url = payload.api_base_url.strip().rstrip("/")
+        contest.api_base_url = _validated_api_base_url(payload.api_base_url)
     if payload.contest_url is not None or payload.browser is not None:
         current = _resolved_browser_policy(contest)
         current_defaults = build_default_browser_policy(current["contest_url"])

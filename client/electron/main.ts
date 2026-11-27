@@ -163,6 +163,29 @@ function getScreenPermissionStatus(): string {
   return 'granted'
 }
 
+async function readJsonResponse<T>(resp: Response, fallbackError: string): Promise<T> {
+  const raw = await resp.text()
+  let data: unknown = null
+  if (raw) {
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      throw new Error(fallbackError)
+    }
+  }
+  if (!resp.ok) {
+    const detail =
+      data && typeof data === 'object' && 'detail' in data && typeof (data as { detail: unknown }).detail === 'string'
+        ? (data as { detail: string }).detail
+        : `${fallbackError}（HTTP ${resp.status}）`
+    throw new Error(detail)
+  }
+  if (data === null) {
+    throw new Error(fallbackError)
+  }
+  return data as T
+}
+
 function buildRuntimeSnapshot() {
   const emptyBrowser: ContestBrowserState = {
     attached: false,
@@ -224,7 +247,7 @@ function buildRuntimeSnapshot() {
     chain_seq: auditStore.getHeadSeq(),
     chain_head_hash: auditStore.getHeadHash(),
     screenshot_count: st.screenshots.length,
-    recent_events: st.entries.slice(-20).reverse(),
+    recent_events: st.entries.slice(-50).reverse(),
   }
 }
 
@@ -341,8 +364,8 @@ async function runOneWindowScan() {
       .map((m) => `${m.process_name}${m.title ? `（${m.title}）` : ''}`)
       .join('、')
     new Notification({
-      title: '校赛客户端提醒',
-      body: `检测到桌面打开了受限窗口：${summary}，请及时关闭。`,
+      title: '竞赛环境提醒',
+      body: `检测到受限窗口：${summary}，请立即关闭。`,
       silent: false,
     }).show()
   }
@@ -477,24 +500,27 @@ async function finalizeSessionAndExit(reason: string) {
 function registerIpcHandlers() {
   ipcMain.handle('session:copy-contest-password', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== runtimeFrame) {
-      throw new Error('请在比赛客户端内复制参赛密码')
+      throw new Error('请在竞赛客户端内执行此操作')
     }
     const store = auditStore
     const state = store?.getState()
-    if (!sessionActive || !state?.session_token) throw new Error('请先使用工作坊账号登录')
+    if (!sessionActive || !state?.session_token) throw new Error('请先使用工作坊账号完成登录')
     const apiBase = state.signed_policy.policy.server_policy.api_base_url.replace(/\/+$/, '')
     const sessionId = encodeURIComponent(state.session.session_id)
     const response = await fetch(`${apiBase}/api/client/sessions/${sessionId}/contest-password`, {
       headers: { Authorization: `Bearer ${state.session_token}` },
       cache: 'no-store',
       signal: AbortSignal.timeout(8_000),
-    }).catch(() => { throw new Error('无法连接比赛服务器，请联网后再复制') })
-    const result = (await response.json()) as { contest_password?: string; detail?: string }
-    if (!response.ok || !result.contest_password) {
-      throw new Error(result.detail || '无法获取牛客参赛密码')
+    }).catch(() => { throw new Error('无法连接监考服务，请检查网络后重试') })
+    const result = await readJsonResponse<{ contest_password?: string }>(
+      response,
+      '无法获取参赛密码，请联系现场监考人员',
+    )
+    if (!result.contest_password) {
+      throw new Error('赛事尚未配置参赛密码，请联系现场监考人员')
     }
     if (!sessionActive || auditStore !== store || event.senderFrame !== runtimeFrame) {
-      throw new Error('参赛会话已切换，请重试')
+      throw new Error('参赛会话状态已变更，请重试')
     }
     clipboard.writeText(result.contest_password)
   })
@@ -505,17 +531,16 @@ function registerIpcHandlers() {
     const timer = setTimeout(() => controller.abort(), 6000)
     try {
       const resp = await fetch(`${base}/api/contests/public`, { signal: controller.signal })
-      if (!resp.ok) {
-        throw new Error(`无法获取比赛列表（HTTP ${resp.status}）`)
-      }
-      return (await resp.json()) as Array<{
-        slug: string
-        title: string
-        start_at: string
-        end_at: string
-        mode: 'assisted' | 'standalone'
-        phase: 'running' | 'upcoming' | 'ended'
-      }>
+      return await readJsonResponse<
+        Array<{
+          slug: string
+          title: string
+          start_at: string
+          end_at: string
+          mode: 'assisted' | 'standalone'
+          phase: 'running' | 'upcoming' | 'ended'
+        }>
+      >(resp, '无法获取赛事列表，请检查服务地址或网络连接')
     } finally {
       clearTimeout(timer)
     }
@@ -525,16 +550,16 @@ function registerIpcHandlers() {
     const base = args.apiBaseUrl.trim().replace(/\/+$/, '')
     const slug = args.contestSlug.trim()
     const resp = await fetch(`${base}/api/contests/${encodeURIComponent(slug)}/policy`)
-    if (!resp.ok) {
-      throw new Error(`拉取赛事策略失败（HTTP ${resp.status}）`)
-    }
-    const envelope = (await resp.json()) as SignedPolicyEnvelope
+    const envelope = await readJsonResponse<SignedPolicyEnvelope>(
+      resp,
+      '获取赛事配置失败，请检查网络连接或联系监考人员',
+    )
     const check = verifyPolicyEnvelope(envelope)
     if (!check.valid) {
-      throw new Error(check.reason || 'Ed25519 策略签验失败')
+      throw new Error('赛事配置校验未通过，请联系现场监考人员')
     }
     if (Date.parse(envelope.policy.end_at) <= Date.now()) {
-      throw new Error('比赛已结束')
+      throw new Error('该赛事已结束')
     }
     loadedEnvelope = envelope
     return { valid: true, envelope }
@@ -542,18 +567,23 @@ function registerIpcHandlers() {
 
   ipcMain.handle('policy:import-file', async () => {
     const picked = await dialog.showOpenDialog({
-      title: '选择 Ed25519 签名策略包（policy-*.json）',
-      filters: [{ name: 'JSON 策略包', extensions: ['json'] }],
+      title: '选择离线赛事配置文件（policy-*.json）',
+      filters: [{ name: '赛事配置文件', extensions: ['json'] }],
       properties: ['openFile'],
     })
     if (picked.canceled || !picked.filePaths[0]) {
       return { canceled: true }
     }
     const raw = readFileSync(picked.filePaths[0], 'utf8')
-    const envelope = JSON.parse(raw) as SignedPolicyEnvelope
+    let envelope: SignedPolicyEnvelope
+    try {
+      envelope = JSON.parse(raw) as SignedPolicyEnvelope
+    } catch {
+      throw new Error('离线赛事配置文件格式无效，请重新选择')
+    }
     const check = verifyPolicyEnvelope(envelope)
     if (!check.valid) {
-      throw new Error(check.reason || '离线策略包 Ed25519 签名无效')
+      throw new Error('离线赛事配置文件校验未通过，请确认使用组委会发放的原始文件')
     }
     loadedEnvelope = envelope
     return { canceled: false, valid: true, envelope }
@@ -585,12 +615,13 @@ function registerIpcHandlers() {
         devDisplayName?: string
       },
     ) => {
-      if (!loadedEnvelope) throw new Error('请先加载并验证赛事策略包')
+      if (!loadedEnvelope) throw new Error('请先选择赛事')
       const policy = loadedEnvelope.policy
       const apiBase = policy.server_policy.api_base_url.replace(/\/+$/, '')
       const machineId = getOrCreateMachineId()
       const existing = LocalAuditStore.loadExisting(storageRoot(), policy.contest_id)
-      const resumeId = args.resumeSessionId || existing?.session.session_id
+      const resumableAssisted = existing?.session.mode === 'assisted' ? existing : null
+      const resumeId = args.resumeSessionId || resumableAssisted?.session.session_id
 
       let oauthCode: string | undefined
       let oauthRedirectUri: string | undefined
@@ -600,15 +631,16 @@ function registerIpcHandlers() {
       if (!args.devStudentId) {
         const cfgResp = await fetch(`${apiBase}/api/auth/oauth/config`, {
           signal: AbortSignal.timeout(10_000),
+        }).catch(() => {
+          throw new Error('无法连接监考服务，请检查网络或联系赛事工作人员')
         })
-        if (!cfgResp.ok) throw new Error(`无法连接监考服务端获取 OAuth 配置（${cfgResp.status}）`)
-        const cfg = (await cfgResp.json()) as {
+        const cfg = await readJsonResponse<{
           workshop_public_url: string
           client_oauth_client_id: string
           scopes: string
-        }
+        }>(cfgResp, '监考服务返回异常响应，请联系赛事工作人员核对服务地址配置')
         if (!cfg.client_oauth_client_id) {
-          throw new Error('监考服务端未配置工作坊 OAuth client_id')
+          throw new Error('监考服务尚未完成工作坊认证配置，请联系赛事工作人员')
         }
         const options = {
           workshopPublicUrl: cfg.workshop_public_url,
@@ -619,7 +651,7 @@ function registerIpcHandlers() {
           ? await (async () => {
               const frame = event.senderFrame
               if (pendingQrLogin || !frame || frame !== runtimeFrame) {
-                throw new Error('当前无法开始扫码登录')
+                throw new Error('当前无法发起扫码登录，请稍后重试')
               }
               const request = new AbortController()
               pendingQrLogin = request
@@ -665,11 +697,13 @@ function registerIpcHandlers() {
           dev_student_id: args.devStudentId,
           dev_display_name: args.devDisplayName,
         }),
+      }).catch(() => {
+        throw new Error('无法连接监考服务，请检查网络后重试')
       })
-      const bindData = (await bindResp.json()) as Record<string, unknown>
-      if (!bindResp.ok) {
-        throw new Error(String(bindData.detail || `绑定失败（${bindResp.status}）`))
-      }
+      const bindData = await readJsonResponse<Record<string, unknown>>(
+        bindResp,
+        '参赛设备绑定失败，请联系现场监考人员',
+      )
 
       const sessionId = String(bindData.session_id)
       const sessionToken = String(bindData.session_token)
@@ -684,15 +718,20 @@ function registerIpcHandlers() {
         captain_student_id: string
         captain_name: string
       }
-      const resumed = Boolean(bindData.resumed) && existing?.session.session_id === sessionId
+      const resumed = Boolean(
+        bindData.resumed &&
+          resumableAssisted &&
+          resumableAssisted.session.session_id === sessionId &&
+          resumableAssisted.session.student_id === team.captain_student_id,
+      )
 
-      const initialState: PersistedSessionState = resumed && existing
+      const initialState: PersistedSessionState = resumed && resumableAssisted
         ? {
-            ...existing,
+            ...resumableAssisted,
             signed_policy: loadedEnvelope,
             session_token: sessionToken,
             session: {
-              ...existing.session,
+              ...resumableAssisted.session,
               ended_at: null,
               consent_version: policy.consent_version,
               consent_accepted_at: args.consentAcceptedAt,
@@ -753,13 +792,13 @@ function registerIpcHandlers() {
         emergencyPin?: string
       },
     ) => {
-      if (!loadedEnvelope) throw new Error('请先导入并验证签名策略包')
+      if (!loadedEnvelope) throw new Error('请先导入离线赛事配置文件')
       const policy = loadedEnvelope.policy
       const isFallbackFromAssisted = policy.server_policy.mode === 'assisted'
 
       if (isFallbackFromAssisted && policy.server_policy.fallback === 'pin') {
         if (!verifyUnlockPin(args.emergencyPin || '', policy.server_policy.standalone_unlock_hash)) {
-          throw new Error('应急解锁 PIN 校验失败，请联系现场监考核对')
+          throw new Error('应急口令校验失败，请向现场监考人员核对后重试')
         }
       }
 
@@ -839,13 +878,13 @@ function registerIpcHandlers() {
 
   ipcMain.handle('session:export-report', async () => {
     if (!auditStore || !presenceTracker) {
-      throw new Error('当前没有活动中的竞赛会话')
+      throw new Error('当前没有进行中的参赛会话')
     }
     const defaultName = auditStore.defaultReportFilename()
     const picked = await dialog.showSaveDialog({
-      title: '导出竞赛哈希链审计报告',
+      title: '导出参赛凭证',
       defaultPath: join(app.getPath('desktop'), defaultName),
-      filters: [{ name: 'JSON 审计报告', extensions: ['json'] }],
+      filters: [{ name: '参赛凭证文件', extensions: ['json'] }],
     })
     if (picked.canceled || !picked.filePath) {
       return { canceled: true }
@@ -860,7 +899,7 @@ function registerIpcHandlers() {
   ipcMain.handle('session:safe-exit', async (_e, args: { pin?: string }) => {
     if (loadedEnvelope?.policy.server_policy.fallback === 'pin' && args.pin) {
       if (!verifyUnlockPin(args.pin, loadedEnvelope.policy.server_policy.standalone_unlock_hash)) {
-        throw new Error('应急 PIN 校验失败')
+        throw new Error('应急口令校验失败')
       }
       auditStore?.append('EMERGENCY_PIN_VERIFIED', presenceTracker?.nowMonoMs() ?? 0, { action: 'exit' })
     }
@@ -869,7 +908,7 @@ function registerIpcHandlers() {
   })
 
   ipcMain.handle('precheck:run', async () => {
-    if (!loadedEnvelope) throw new Error('请先选择比赛')
+    if (!loadedEnvelope) throw new Error('请先选择赛事')
     if (syncEngine) {
       const polled = await syncEngine.pollCommands()
       handleConnectivityResult(polled)
@@ -897,10 +936,10 @@ function registerIpcHandlers() {
   })
 
   ipcMain.handle('browser:enter', (_e, args: { topOffset?: number }) => {
-    if (!mainWindow || !loadedEnvelope) throw new Error('比赛尚未就绪')
+    if (!mainWindow || !loadedEnvelope) throw new Error('赛事尚未就绪')
     const activeViolationsNow = (latestScan?.matches ?? []).filter((m) => m.severity === 'violation')
     if (activeViolationsNow.length > 0 && !canBypassPrecheck()) {
-      throw new Error('当前仍存在未关闭的必关窗口，且尚未获得监考豁免')
+      throw new Error('当前仍存在未关闭的受限窗口，请关闭后重试')
     }
     if (auditStore && presenceTracker) {
       auditStore.append('PRECHECK_COMPLETED', presenceTracker.nowMonoMs(), {
@@ -979,12 +1018,12 @@ function registerIpcHandlers() {
 
   ipcMain.handle('session:unlock-offline-standalone', (_e, args: { emergencyPin?: string }) => {
     if (!loadedEnvelope || !auditStore || !presenceTracker || !syncEngine) {
-      throw new Error('当前没有活动中的竞赛会话')
+      throw new Error('当前没有进行中的参赛会话')
     }
     const sp = loadedEnvelope.policy.server_policy
     if (sp.fallback === 'pin') {
       if (!verifyUnlockPin(args.emergencyPin || '', sp.standalone_unlock_hash)) {
-        throw new Error('现场应急口令不正确，请联系监考老师核对')
+        throw new Error('应急口令不正确，请向现场监考人员核对后重试')
       }
       auditStore.append('EMERGENCY_PIN_VERIFIED', presenceTracker.nowMonoMs(), {
         action: 'unlock_offline_standalone',
@@ -1079,13 +1118,13 @@ function createWindow() {
     void dialog
       .showMessageBox(mainWindow!, {
         type: 'warning',
-        buttons: ['留在比赛（继续监测）', '仍要退出客户端'],
+        buttons: ['继续参赛', '确认退出'],
         defaultId: 0,
         cancelId: 0,
-        title: '确认退出校赛客户端？',
-        message: '比赛正在进行中，提前退出会被写入 SHA-256 审计日志并在监考看板标出离线。',
+        title: '确认退出竞赛客户端',
+        message: '当前赛事正在进行中，提前退出将被记入参赛记录并标记为离线状态。',
         detail:
-          '如果是临时重启或误触，重新打开客户端后可以使用同一 session_id 自动恢复会话。建议赛后先导出离线报告再退出。',
+          '如因设备重启或误操作退出，重新打开客户端并登录即可自动恢复原参赛会话。如赛事已结束，建议先导出参赛凭证后再退出。',
       })
       .then((res) => {
         if (res.response === 1) {

@@ -43,12 +43,12 @@ async function triggerScreenshot(sessionId: string, teamCode: string) {
   error.value = ''
   try {
     await dashboardApi.requestScreenshot(sessionId)
-    flash(`已向 ${teamCode} 下发立即截图指令，约 3–5 秒后自动回传`)
+    flash(`已向队伍 ${teamCode} 下发实时抓拍指令，画面将在数秒内回传。`)
     window.setTimeout(() => {
       void load()
     }, 4500)
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : '下发截图指令失败'
+    error.value = err instanceof ApiError ? err.message : '下发抓拍指令失败'
   } finally {
     capturingSid.value = null
   }
@@ -71,7 +71,7 @@ async function toggleExemption(sessionId: string, teamCode: string, current: boo
   error.value = ''
   try {
     await dashboardApi.setPrecheckExemption(sessionId, !current)
-    flash(!current ? `已对 ${teamCode} 开启单机赛前豁免（客户端 3 秒内自动解锁）` : `已取消 ${teamCode} 的单机赛前豁免`)
+    flash(!current ? `已为队伍 ${teamCode} 开启赛前检查豁免。` : `已取消队伍 ${teamCode} 的赛前检查豁免。`)
     await load()
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '操作失败'
@@ -79,7 +79,7 @@ async function toggleExemption(sessionId: string, teamCode: string, current: boo
 }
 
 async function releaseMachine(sessionId: string, teamCode: string) {
-  if (!window.confirm(`确认解除队伍 ${teamCode} 当前设备的绑定？\n\n解除后该队队长可在备用电脑登录，并继续沿用原会话记录。`)) {
+  if (!window.confirm(`确认解除队伍 ${teamCode} 当前设备的绑定关系？\n\n解除后，该队队长可在备用设备登录并延续原参赛会话。`)) {
     return
   }
   try {
@@ -119,16 +119,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="space-y-5">
-    <div v-if="!contestSlug" class="rounded-lg border border-border bg-card px-6 py-12 text-center space-y-3">
-      <p class="text-sm font-medium text-foreground">还没有正在监控的赛事</p>
-      <p class="text-xs text-muted-foreground">先创建一场比赛并导入队伍名单，参赛端就会自动识别并接入。</p>
+    <div v-if="!contestSlug" class="select-none rounded-lg border border-border bg-card px-6 py-12 text-center space-y-3">
+      <p class="text-sm font-medium text-foreground">暂无进行中的监考赛事</p>
+      <p class="text-xs text-muted-foreground">请先创建赛事并导入参赛名单，客户端将自动发现并接入本场赛事。</p>
       <button
         type="button"
         class="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90"
         @click="emit('go-contests')"
       >
         <Plus class="h-3.5 w-3.5" />
-        去创建比赛
+        前往创建赛事
       </button>
     </div>
 
@@ -138,8 +138,8 @@ onBeforeUnmount(() => {
           <h2 class="text-sm font-semibold text-foreground">
             {{ overview?.contest.title || contestSlug }}
           </h2>
-          <p class="mt-0.5 text-xs text-muted-foreground">
-            并排对比客户端本地计时与服务端心跳在场时长；仅统计屏幕可见窗口触发的规则提醒。
+          <p class="select-none mt-0.5 text-xs text-muted-foreground">
+            实时监测各参赛设备在线状态、双轨在场时长及桌面受限窗口记录。
           </p>
         </div>
 
@@ -175,7 +175,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 简洁数字概览 -->
-      <div v-if="overview" class="grid grid-cols-2 gap-3 sm:grid-cols-6">
+      <div v-if="overview" class="select-none grid grid-cols-2 gap-3 sm:grid-cols-6">
         <div class="rounded-lg border border-border bg-card px-3.5 py-3">
           <p class="text-[11px] text-muted-foreground">总队伍</p>
           <p class="mt-1 font-mono text-xl font-semibold tabular-nums">{{ overview.summary.total_teams }}</p>
@@ -205,7 +205,7 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <div class="rounded-lg border border-border bg-card px-3.5 py-3">
-          <p class="text-[11px] text-muted-foreground">有告警</p>
+          <p class="text-[11px] text-muted-foreground">存在告警</p>
           <p class="mt-1 font-mono text-xl font-semibold tabular-nums text-destructive">
             {{ overview.summary.with_violations }}
           </p>
@@ -219,9 +219,9 @@ onBeforeUnmount(() => {
             <tr>
               <th class="px-4 py-2.5 font-medium">队伍 / 队长</th>
               <th class="px-4 py-2.5 font-medium">状态 / 设备</th>
-              <th class="px-4 py-2.5 font-medium">在场时长（本机 / 心跳）</th>
-              <th class="px-4 py-2.5 font-medium">前台可见进程与告警</th>
-              <th class="px-4 py-2.5 font-medium">截图 / 记录</th>
+              <th class="px-4 py-2.5 font-medium">在场时长（本机 / 服务端）</th>
+              <th class="px-4 py-2.5 font-medium">桌面窗口与告警</th>
+              <th class="px-4 py-2.5 font-medium">截图 / 日志</th>
               <th class="px-4 py-2.5 text-right font-medium">操作</th>
             </tr>
           </thead>
@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
               </td>
               <td class="px-4 py-3">
                 <span
-                  class="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                  class="select-none inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] font-medium"
                   :class="stateBadge(item.online_state).cls"
                 >
                   <span class="h-1.5 w-1.5 rounded-full" :class="stateBadge(item.online_state).dot" />
@@ -251,13 +251,13 @@ onBeforeUnmount(() => {
               <td class="px-4 py-3 font-mono tabular-nums">
                 <template v-if="item.session">
                   <div class="text-foreground">本机 {{ formatDurationMs(item.session.client_mono_ms) }}</div>
-                  <div class="text-muted-foreground">心跳 {{ formatDurationMs(item.session.server_presence_ms) }}</div>
+                  <div class="text-muted-foreground">服务端 {{ formatDurationMs(item.session.server_presence_ms) }}</div>
                 </template>
-                <span v-else class="text-muted-foreground">—</span>
+                <span v-else class="select-none text-muted-foreground">—</span>
               </td>
               <td class="px-4 py-3">
                 <template v-if="item.session">
-                  <div class="flex flex-wrap items-center gap-1.5">
+                  <div class="select-none flex flex-wrap items-center gap-1.5">
                     <span
                       class="rounded border px-1.5 py-0.5 text-[10px]"
                       :class="
@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
                           : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
                       "
                     >
-                      {{ item.session.detector_status === 'OK' ? '正常' : item.session.detector_status }}
+                      {{ item.session.detector_status === 'OK' ? '正常' : item.session.detector_status === 'UNSUPPORTED' ? '环境受限' : '检测异常' }}
                     </span>
                     <span
                       v-if="item.session.violation_count > 0"
@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
                     </button>
                   </div>
                 </template>
-                <span v-else class="text-muted-foreground">—</span>
+                <span v-else class="select-none text-muted-foreground">—</span>
               </td>
               <td class="px-4 py-3 font-mono tabular-nums text-muted-foreground">
                 <template v-if="item.session">
@@ -336,7 +336,7 @@ onBeforeUnmount(() => {
                     {{ item.session.chain_seq }} 条事件
                   </button>
                 </template>
-                <span v-else>—</span>
+                <span v-else class="select-none">—</span>
               </td>
               <td class="px-4 py-3 text-right">
                 <div v-if="item.session" class="inline-flex items-center gap-1.5">
@@ -348,7 +348,7 @@ onBeforeUnmount(() => {
                         ? 'border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                         : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
                     "
-                    title="允许该队在赛前检查存在受限窗口时暂时进入"
+                    title="允许该队在赛前检查存在受限窗口时进入竞赛浏览器"
                     @click="toggleExemption(item.session!.session_id, item.team_code, Boolean(item.session!.precheck_exempted))"
                   >
                     <ShieldCheck class="h-3.5 w-3.5" />
@@ -358,11 +358,11 @@ onBeforeUnmount(() => {
                     type="button"
                     class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-accent disabled:opacity-50"
                     :disabled="capturingSid === item.session.session_id"
-                    title="向该参赛机发送立即抓拍指令"
+                    title="向该参赛设备下发实时抓拍指令"
                     @click="triggerScreenshot(item.session!.session_id, item.team_code)"
                   >
                     <Camera class="h-3.5 w-3.5" />
-                    {{ capturingSid === item.session.session_id ? '发送中' : '立即截图' }}
+                    {{ capturingSid === item.session.session_id ? '下发中' : '立即抓拍' }}
                   </button>
                   <button
                     type="button"
@@ -375,18 +375,18 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                    title="故障换机时解除旧设备绑定"
+                    title="更换故障设备时解除原设备绑定"
                     @click="releaseMachine(item.session!.session_id, item.team_code)"
                   >
                     <Unlock class="h-3.5 w-3.5" />
-                    换机解绑
+                    设备解绑
                   </button>
                 </div>
               </td>
             </tr>
             <tr v-if="!overview.items.length">
-              <td colspan="6" class="px-4 py-8 text-center text-muted-foreground">
-                该赛事暂未导入队伍名单
+              <td colspan="6" class="select-none px-4 py-8 text-center text-muted-foreground">
+                该赛事暂未导入参赛队伍名单
               </td>
             </tr>
           </tbody>

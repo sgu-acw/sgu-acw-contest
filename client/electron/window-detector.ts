@@ -263,7 +263,7 @@ export async function scanVisibleWindows(rules: ForbiddenAppRule[]): Promise<Win
       return {
         captured_at: capturedAt,
         detector_status: 'UNSUPPORTED',
-        detector_detail: 'Wayland 会话隔离窗口列表，无法枚举其他应用可见窗口（已诚实上报 UNSUPPORTED）',
+        detector_detail: 'Wayland 会话限制，无法获取其他应用可见窗口',
         visible_count: 0,
         windows: [],
         matches: [],

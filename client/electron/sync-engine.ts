@@ -129,7 +129,7 @@ export class ContestSyncEngine {
       if (!resp.ok) {
         this.serverConnected = false
         this.consecutiveFailures += 1
-        this.lastError = `服务器响应异常 (${resp.status})`
+        this.lastError = `监考服务响应异常（HTTP ${resp.status}）`
         return { ok: false, commands: [], error: this.lastError }
       }
       const data = (await resp.json()) as {
@@ -173,7 +173,7 @@ export class ContestSyncEngine {
       if (!resp.ok) {
         this.serverConnected = false
         this.consecutiveFailures += 1
-        this.lastError = `服务器响应异常 (${resp.status})`
+        this.lastError = `监考服务响应异常（HTTP ${resp.status}）`
         return { ok: false, commands: [], error: this.lastError }
       }
       const data = (await resp.json()) as {

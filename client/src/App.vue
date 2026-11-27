@@ -32,7 +32,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-vue-next'
-import { screenshotDelayRange, type PolicyBundle } from '@sgu-acw/contest-protocol/browser'
+import type { PolicyBundle } from '@sgu-acw/contest-protocol/browser'
 import type {
   ClientRuntimeSnapshot,
   PrecheckResult,
@@ -92,7 +92,7 @@ const contestTime = computed(() => {
   const start = Date.parse(policy.value.start_at)
   const end = Date.parse(policy.value.end_at)
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (now.value >= end) return { label: '比赛已结束', remaining: '' }
+  if (now.value >= end) return { label: '赛事已结束', remaining: '' }
   const upcoming = now.value < start
   const remaining = Math.ceil(((upcoming ? start : end) - now.value) / 1000) * 1000
   return { label: upcoming ? '距开赛' : '距结束', remaining: fmtDuration(remaining) }
@@ -140,12 +140,18 @@ const qrSeconds = computed(() => workshopQr.value
 const isRunning = computed(() => Boolean(runtime.value?.active && runtime.value?.session))
 const inBrowserMode = computed(() => Boolean(isRunning.value && runtime.value?.in_browser))
 const isPolicyStandalone = computed(() => policy.value?.server_policy.mode === 'standalone')
-const scheduledScreenshotRange = computed(() => {
-  const screenshot = policy.value?.screenshot
-  if (isPolicyStandalone.value || !screenshot?.enabled) return ''
-  const { min, max } = screenshotDelayRange(screenshot)
-  return min === max ? String(min) : `${min}–${max}`
+const hasScheduledScreenshot = computed(() => !isPolicyStandalone.value && Boolean(policy.value?.screenshot?.enabled))
+const resumableForCurrentMode = computed(() => {
+  if (!resumable.value) return null
+  const expectedMode = useOfflineMode.value ? 'standalone' : 'assisted'
+  return resumable.value.mode === expectedMode ? resumable.value : null
 })
+const HIDDEN_CLIENT_EVENTS = new Set(['SCREENSHOT_CAPTURED', 'PRESENCE_INTERVAL', 'DETECTOR_STATUS'])
+const visibleRecentEvents = computed(() =>
+  (runtime.value?.recent_events ?? [])
+    .filter((ev) => !HIDDEN_CLIENT_EVENTS.has(ev.payload.event_type))
+    .slice(0, 20),
+)
 const needsPinForFallback = computed(
   () => policy.value?.server_policy.mode === 'assisted' && policy.value?.server_policy.fallback === 'pin',
 )
@@ -159,9 +165,6 @@ const currentStep = computed(() => {
 
 const precheckCanBypass = computed(() =>
   Boolean(precheckResult.value?.can_bypass || runtime.value?.can_bypass_precheck),
-)
-const precheckBypassSource = computed(
-  () => runtime.value?.precheck_bypass_source || precheckResult.value?.bypass_source || null,
 )
 const activeViolations = computed(() =>
   (runtime.value?.latest_scan?.matches ?? []).filter((m) => m.severity === 'violation'),
@@ -197,6 +200,12 @@ const patrolLevel = computed<'green' | 'yellow' | 'red'>(() => {
   return 'green'
 })
 
+function formatError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error) || !err.message) return fallback
+  const cleaned = err.message.split('Error: ').pop()?.trim()
+  return cleaned || fallback
+}
+
 function flash(msg: string) {
   notice.value = msg
   window.setTimeout(() => {
@@ -217,6 +226,12 @@ function fmtDuration(ms: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+function fmtEventTime(iso: string): string {
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return ''
+  return dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+}
+
 function fmtRange(startIso: string, endIso: string): string {
   const s = new Date(startIso)
   const e = new Date(endIso)
@@ -235,26 +250,26 @@ function phaseLabel(phase: PublicContestSummary['phase']): { text: string; dot: 
 
 function friendlyEventLabel(type: string): string {
   const map: Record<string, string> = {
-    POLICY_LOADED: '已校验比赛配置',
-    CONSENT_ACCEPTED: '已同意参赛须知',
+    POLICY_LOADED: '已加载赛事配置',
+    CONSENT_ACCEPTED: '已确认参赛须知',
     PRECHECK_COMPLETED: '通过赛前环境检查',
-    SESSION_STARTED: '开始比赛',
-    SESSION_RESUMED: '恢复上次比赛会话',
-    PRESENCE_INTERVAL: '记录在场时段',
-    WINDOW_VIOLATION_ENTER: '检测到受限可见窗口',
+    SESSION_STARTED: '开始参赛',
+    SESSION_RESUMED: '恢复参赛会话',
+    PRESENCE_INTERVAL: '在场时段记录',
+    WINDOW_VIOLATION_ENTER: '检测到受限窗口',
     WINDOW_VIOLATION_EXIT: '受限窗口已关闭',
-    BLOCKED_NAVIGATION: '拦截非比赛页面跳转',
-    DETECTOR_STATUS: '窗口检测状态更新',
-    SCREENSHOT_CAPTURED: '监考抽查截图已记录',
-    OFFLINE_LOCKED: '断线自动锁定浏览器',
+    BLOCKED_NAVIGATION: '拦截非赛事页面访问',
+    DETECTOR_STATUS: '环境检测状态更新',
+    SCREENSHOT_CAPTURED: '桌面画面已记录',
+    OFFLINE_LOCKED: '断线自动锁定页面',
     OFFLINE_UNLOCKED: '已解除离线锁定',
-    FALLBACK_STANDALONE: '切换线下应急模式',
-    EMERGENCY_PIN_VERIFIED: '现场应急口令核验通过',
-    CLIENT_EXIT_REQUESTED: '请求退出客户端',
-    CLIENT_EXITED: '已退出客户端',
+    FALLBACK_STANDALONE: '切换至离线应急模式',
+    EMERGENCY_PIN_VERIFIED: '应急口令校验通过',
+    CLIENT_EXIT_REQUESTED: '触发退出确认',
+    CLIENT_EXITED: '退出客户端',
     REPORT_EXPORTED: '已导出参赛凭证',
   }
-  return map[type] || type
+  return map[type] || '系统运行事件'
 }
 
 function syncBrowserBounds() {
@@ -339,7 +354,7 @@ async function enterContest(slug?: string) {
   if (!bridge || busy.value) return
   const targetSlug = (slug ?? selectedSlug.value).trim()
   if (!targetSlug) {
-    error.value = '请先选择一场比赛'
+    error.value = '请先选择赛事'
     return
   }
   busy.value = true
@@ -348,7 +363,7 @@ async function enterContest(slug?: string) {
     const res = await bridge.fetchPolicyOnline(apiBaseUrl.value, targetSlug)
     await afterPolicyLoaded(res.envelope.policy)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '无法加载比赛配置，请检查网络或联系现场监考'
+    error.value = formatError(err, '无法加载赛事配置，请检查网络连接或联系现场监考人员')
   } finally {
     busy.value = false
   }
@@ -364,7 +379,7 @@ async function importOfflineContest() {
       await afterPolicyLoaded(res.envelope.policy)
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '离线比赛文件校验失败，请确认使用组委会发放的原文件'
+    error.value = formatError(err, '离线赛事配置文件校验失败，请确认使用组委会发放的原始文件')
   } finally {
     busy.value = false
   }
@@ -382,7 +397,7 @@ async function runPrecheck() {
   try {
     precheckResult.value = await bridge.runPrecheck()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '环境检查失败'
+    error.value = formatError(err, '环境检查未能完成，请重试')
   } finally {
     precheckLoading.value = false
   }
@@ -397,14 +412,14 @@ async function loginWithWorkshop(loginMethod?: 'qr') {
   try {
     runtime.value = await bridge.bindAssistedOAuth({
       consentAcceptedAt: consentAcceptedAt.value,
-      resumeSessionId: resumable.value?.session_id,
+      resumeSessionId: resumable.value?.mode === 'assisted' ? resumable.value.session_id : undefined,
       loginMethod,
     })
     await runPrecheck()
   } catch (err) {
-    const message = err instanceof Error ? err.message.split('Error: ').pop() : undefined
+    const message = formatError(err, '登录失败，请确认当前账号为本队队长后重试')
     if (message !== '已取消扫码登录') {
-      error.value = message || '登录失败，请确认你是本队队长后重试'
+      error.value = message
     }
   } finally {
     qrLoginActive.value = false
@@ -419,10 +434,9 @@ async function copyContestPassword() {
   copyNotice.value = null
   try {
     await bridge.copyContestPassword()
-    copyNotice.value = { message: '牛客参赛密码已复制', error: false }
+    copyNotice.value = { message: '参赛密码已复制至剪贴板', error: false }
   } catch (err) {
-    const message = err instanceof Error ? err.message.split('Error: ').pop() : undefined
-    copyNotice.value = { message: message || '复制失败，请重试', error: true }
+    copyNotice.value = { message: formatError(err, '复制参赛密码失败，请重试'), error: true }
   } finally {
     copyingPassword.value = false
   }
@@ -443,7 +457,7 @@ async function startOfflineContest() {
     })
     await runPrecheck()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '无法进入线下应急模式，请核对信息或口令'
+    error.value = formatError(err, '无法进入离线应急模式，请核对填写信息与应急口令')
   } finally {
     busy.value = false
   }
@@ -458,7 +472,7 @@ async function openContestBrowser() {
     await nextTick()
     syncBrowserBounds()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '无法打开内嵌牛客比赛浏览器'
+    error.value = formatError(err, '无法启动内置竞赛浏览器，请重试')
   } finally {
     busy.value = false
   }
@@ -477,13 +491,13 @@ async function retryReconnectNow() {
     const res = await bridge.retryReconnect()
     runtime.value = res.snapshot
     if (!res.ok) {
-      offlineLockError.value = res.error || '暂时仍无法连上监考服务器，请检查网络后重试'
+      offlineLockError.value = res.error || '暂未能连接监考服务器，请检查网络状态后重试'
     } else {
       showOfflinePinBox.value = false
       offlineUnlockPin.value = ''
     }
   } catch (err) {
-    offlineLockError.value = err instanceof Error ? err.message : '重连失败'
+    offlineLockError.value = formatError(err, '重新连接失败，请检查网络后重试')
   } finally {
     reconnecting.value = false
   }
@@ -497,9 +511,9 @@ async function unlockToStandalone() {
     runtime.value = await bridge.unlockOfflineStandalone(offlineUnlockPin.value || undefined)
     showOfflinePinBox.value = false
     offlineUnlockPin.value = ''
-    flash('已切换至应急单机模式，比赛浏览器已解锁')
+    flash('已切换至离线应急模式，竞赛浏览器已解除锁定')
   } catch (err) {
-    offlineLockError.value = err instanceof Error ? err.message : '无法切换至应急单机模式'
+    offlineLockError.value = formatError(err, '无法切换至离线应急模式，请核对口令后重试')
   } finally {
     busy.value = false
   }
@@ -511,10 +525,10 @@ async function exportReport() {
   try {
     const res = await bridge.exportReport()
     if (!res.canceled && res.path) {
-      flash(`参赛凭证已保存到 ${res.path}`)
+      flash(`参赛凭证已保存至 ${res.path}`)
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '导出参赛凭证失败'
+    error.value = formatError(err, '导出参赛凭证失败，请重试')
   }
 }
 
@@ -522,7 +536,7 @@ async function safeExit() {
   if (!bridge) return
   if (
     !window.confirm(
-      '确认结束并退出客户端？\n\n退出时间会被记录在参赛凭证中。如果比赛还没结束，重新打开软件登录后会自动接着当前进度继续。',
+      '确认退出竞赛客户端？\n\n本次退出时间将被记入参赛记录。如赛事尚未结束，重新打开客户端并登录后将自动恢复当前参赛会话。',
     )
   ) {
     return
@@ -625,11 +639,11 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="回到比赛主页"
+            title="返回赛事主页"
             @click="bridge?.browserAction('home')"
           >
             <Home class="h-3.5 w-3.5" />
-            <span class="hidden md:inline">比赛主页</span>
+            <span class="hidden md:inline">赛事主页</span>
           </button>
           <span class="mx-1 hidden h-4 w-px bg-border lg:inline-block" />
           <span class="hidden max-w-[200px] truncate text-xs text-muted-foreground lg:inline">
@@ -659,26 +673,26 @@ onBeforeUnmount(() => {
             "
           />
           <span>
-            {{ runtime.session.mode === 'standalone' ? '单机模式' : runtime.sync?.server_connected ? '在线' : '离线缓存' }}
+            {{ runtime.session.mode === 'standalone' ? '离线模式' : runtime.sync?.server_connected ? '在线' : '离线缓存' }}
           </span>
           <span>·</span>
           <span>
             {{
               runtime.offline_locked
-                ? '离线已锁定'
+                ? '离线锁定'
                 : patrolLevel === 'red'
-                  ? `受限窗口(${activeViolations.length})`
+                  ? `受限窗口 (${activeViolations.length})`
                   : patrolLevel === 'yellow'
-                    ? `曾告警(${runtime.total_violation_count})`
-                    : '正常'
+                    ? `异常记录 (${runtime.total_violation_count})`
+                    : '状态正常'
             }}
           </span>
-          <span class="hidden sm:inline">· 在线 {{ fmtMinutes(runtime.client_mono_ms) }}</span>
+          <span class="hidden sm:inline">· 在场 {{ fmtMinutes(runtime.client_mono_ms) }}</span>
           <span class="hidden md:inline">· 退出 {{ runtime.exit_count }}</span>
           <span class="hidden lg:inline">· {{ runtime.session.team_code }} {{ runtime.session.display_name }}</span>
         </div>
 
-        <!-- 右侧：摘要与凭证 / 主题 / 结束比赛 -->
+        <!-- 右侧：摘要与凭证 / 主题 / 退出 -->
         <div class="titlebar-no-drag flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <div v-if="contestTime" class="flex items-center gap-1 px-1 text-xs">
             <span class="text-muted-foreground">{{ contestTime.label }}</span>
@@ -689,8 +703,8 @@ onBeforeUnmount(() => {
             type="button"
             class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs hover:bg-accent disabled:opacity-50"
             :disabled="copyingPassword"
-            aria-label="复制牛客参赛密码"
-            title="复制牛客参赛密码"
+            aria-label="复制参赛密码"
+            title="复制参赛密码"
             @click="copyContestPassword"
           >
             <Clipboard class="h-3.5 w-3.5" />
@@ -702,12 +716,12 @@ onBeforeUnmount(() => {
             @click="toggleSummary(!showSummaryView)"
           >
             <FileText class="h-3.5 w-3.5" />
-            {{ showSummaryView ? '返回比赛' : '本场摘要' }}
+            {{ showSummaryView ? '返回赛事' : '运行摘要' }}
           </button>
           <button
             type="button"
             class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            :title="isDark ? '浅色外观' : '深色外观'"
+            :title="isDark ? '切换至浅色外观' : '切换至深色外观'"
             @click="toggleTheme"
           >
             <Sun v-if="isDark" class="h-3.5 w-3.5" />
@@ -724,8 +738,8 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <div v-if="copyNotice" class="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1 text-xs" :class="copyNotice.error && 'text-destructive'">
-        <span :role="copyNotice.error ? 'alert' : 'status'">{{ copyNotice.message }}</span>
-        <button type="button" class="p-1" aria-label="关闭复制提示" @click="copyNotice = null"><X class="h-3.5 w-3.5" /></button>
+        <span :role="copyNotice.error ? 'alert' : 'status'" class="select-text">{{ copyNotice.message }}</span>
+        <button type="button" class="p-1" aria-label="关闭提示" @click="copyNotice = null"><X class="h-3.5 w-3.5" /></button>
       </div>
 
       <!-- 红灯顶部警示条（非阻塞，不打断下方提交代码） -->
@@ -736,7 +750,7 @@ onBeforeUnmount(() => {
         <div class="flex min-w-0 items-center gap-2">
           <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
           <span class="truncate">
-            检测到未允许的窗口：{{ activeViolations.map((m) => `${m.process_name}${m.title ? `（${m.title}）` : ''}`).join('、') }}，已记录至本场环境日志，请立即关闭
+            检测到受限窗口：{{ activeViolations.map((m) => `${m.process_name}${m.title ? `（${m.title}）` : ''}`).join('、') }}，已记入本场记录，请立即关闭。
           </span>
         </div>
       </div>
@@ -749,18 +763,18 @@ onBeforeUnmount(() => {
         <div class="flex min-w-0 items-center gap-2">
           <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
           <span class="truncate">
-            提醒：检测到通讯类可见窗口（{{ activeWarnings.map((m) => m.process_name).join('、') }}），建议关闭以免产生异常记录
+            检测到通讯软件窗口（{{ activeWarnings.map((m) => m.process_name).join('、') }}），请尽快关闭以避免产生异常记录。
           </span>
         </div>
       </div>
 
-      <!-- 检测器异常条 -->
+      <!-- 检测器异常条（不暴露内部技术栈信息） -->
       <div
         v-else-if="runtime.latest_scan?.detector_status === 'ERROR'"
         class="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
       >
         <AlertCircle class="h-3.5 w-3.5 shrink-0" />
-        <span class="truncate">窗口检测异常：{{ runtime.latest_scan.detector_detail }}</span>
+        <span class="truncate">桌面环境检测异常，请联系现场监考人员协助处理。</span>
       </div>
 
       <!-- 非法跳转拦截提示条 -->
@@ -768,8 +782,8 @@ onBeforeUnmount(() => {
         v-if="blockedBannerUrl"
         class="flex items-center justify-between gap-2 border-b border-border bg-muted px-4 py-1.5 text-xs text-muted-foreground"
       >
-        <span class="truncate">已拦截非本场比赛允许的页面跳转：{{ blockedBannerUrl }}</span>
-        <button type="button" class="shrink-0 hover:text-foreground" @click="blockedBannerUrl = ''">
+        <span class="select-text truncate">已拦截非本场赛事允许的页面访问：{{ blockedBannerUrl }}</span>
+        <button type="button" class="shrink-0 hover:text-foreground" aria-label="关闭提示" @click="blockedBannerUrl = ''">
           <X class="h-3.5 w-3.5" />
         </button>
       </div>
@@ -786,9 +800,9 @@ onBeforeUnmount(() => {
             <Lock class="h-5 w-5" />
           </div>
           <div>
-            <h2 class="text-base font-semibold tracking-tight">与监考服务器断开连接</h2>
+            <h2 class="text-base font-semibold tracking-tight">监考服务连接中断</h2>
             <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
-              比赛浏览器已暂时锁定（页面内容已保留，不会丢失）。恢复网络后会自动解锁继续，或在确认全场服务器故障时切换为单机应急模式。
+              竞赛浏览器已暂时锁定，当前页面内容已保留。网络恢复后将自动解除锁定；如确认监考服务持续不可用，可切换至离线应急模式继续参赛。
             </p>
           </div>
         </div>
@@ -796,10 +810,10 @@ onBeforeUnmount(() => {
         <div class="flex items-center justify-between rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           <span class="flex items-center gap-1.5">
             <Loader2 class="h-3.5 w-3.5 animate-spin" />
-            正在每 3 秒自动尝试重连…
+            正在自动尝试重新连接…
           </span>
           <span v-if="runtime.offline_since" class="font-mono text-[11px]">
-            断连于 {{ new Date(runtime.offline_since).toLocaleTimeString('zh-CN', { hour12: false }) }}
+            中断于 {{ new Date(runtime.offline_since).toLocaleTimeString('zh-CN', { hour12: false }) }}
           </span>
         </div>
 
@@ -808,7 +822,7 @@ onBeforeUnmount(() => {
           class="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
         >
           <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{{ offlineLockError }}</span>
+          <span class="select-text">{{ offlineLockError }}</span>
         </div>
 
         <div class="flex gap-2">
@@ -819,7 +833,7 @@ onBeforeUnmount(() => {
             @click="retryReconnectNow"
           >
             <RefreshCw class="h-3.5 w-3.5" :class="reconnecting && 'animate-spin'" />
-            {{ reconnecting ? '正在重连…' : '立即重试连接' }}
+            {{ reconnecting ? '正在重新连接…' : '立即重试' }}
           </button>
           <button
             type="button"
@@ -838,20 +852,20 @@ onBeforeUnmount(() => {
             class="w-full text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             @click="showOfflinePinBox = true; offlineLockError = ''"
           >
-            服务器持续故障？切入应急单机模式继续比赛
+            监考服务持续不可用？切换至离线应急模式
           </button>
 
           <form v-else class="space-y-3" @submit.prevent="unlockToStandalone">
             <p class="text-xs leading-relaxed text-muted-foreground">
-              切入单机模式后将立即解锁比赛浏览器，顶栏将持续标明「单机模式」；赛后请在「本场摘要」导出凭证提交核验。
+              切换至离线应急模式后将立即解除页面锁定，顶部状态栏将持续标识「离线模式」；赛后请在「运行摘要」中导出参赛凭证并提交监考人员核验。
             </p>
             <label v-if="policy?.server_policy.fallback === 'pin'" class="block space-y-1 text-xs">
-              <span class="font-medium text-foreground">现场监考应急口令</span>
+              <span class="font-medium text-foreground">现场应急口令</span>
               <input
                 v-model="offlineUnlockPin"
                 type="password"
                 required
-                placeholder="输入监考老师广播的应急口令"
+                placeholder="请输入现场监考人员公布的应急口令"
                 class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
               />
             </label>
@@ -861,7 +875,7 @@ onBeforeUnmount(() => {
                 class="inline-flex h-9 flex-1 items-center justify-center rounded-md border border-amber-500/45 bg-amber-500/15 px-3 text-xs font-medium text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
                 :disabled="busy"
               >
-                解锁并进入单机模式
+                验证并进入离线模式
               </button>
               <button
                 type="button"
@@ -880,7 +894,7 @@ onBeforeUnmount(() => {
     <main v-else-if="inBrowserMode && showSummaryView && runtime?.session" class="mx-auto w-full max-w-2xl flex-1 space-y-5 px-6 py-6">
       <div class="flex items-center justify-between gap-3">
         <div>
-          <h2 class="text-lg font-semibold tracking-tight">本场运行摘要与参赛凭证</h2>
+          <h2 class="text-lg font-semibold tracking-tight">运行摘要与参赛凭证</h2>
           <p class="text-xs text-muted-foreground">
             {{ policy?.title }} · {{ runtime.session.team_code }} {{ runtime.session.team_name }}（队长 {{ runtime.session.display_name }}）
           </p>
@@ -891,7 +905,7 @@ onBeforeUnmount(() => {
           @click="toggleSummary(false)"
         >
           <Globe class="h-3.5 w-3.5" />
-          返回比赛浏览器
+          返回竞赛浏览器
         </button>
       </div>
 
@@ -900,12 +914,12 @@ onBeforeUnmount(() => {
         class="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300"
       >
         <Check class="mt-0.5 h-4 w-4 shrink-0" />
-        <span>{{ notice }}</span>
+        <span class="select-text break-all">{{ notice }}</span>
       </div>
 
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div class="rounded-lg border border-border bg-card p-3.5">
-          <p class="text-[11px] text-muted-foreground">累计单调在场</p>
+          <p class="text-[11px] text-muted-foreground">累计在场时长</p>
           <p class="mt-1 font-mono text-base font-semibold tabular-nums">{{ fmtDuration(runtime.client_mono_ms) }}</p>
         </div>
         <div class="rounded-lg border border-border bg-card p-3.5">
@@ -913,26 +927,26 @@ onBeforeUnmount(() => {
           <p class="mt-1 font-mono text-base font-semibold tabular-nums">{{ runtime.exit_count }} 次</p>
         </div>
         <div class="rounded-lg border border-border bg-card p-3.5">
-          <p class="text-[11px] text-muted-foreground">累计窗口告警</p>
+          <p class="text-[11px] text-muted-foreground">窗口异常记录</p>
           <p class="mt-1 font-mono text-base font-semibold tabular-nums" :class="runtime.total_violation_count > 0 && 'text-destructive'">
             {{ runtime.total_violation_count }} 次
           </p>
         </div>
         <div class="rounded-lg border border-border bg-card p-3.5">
-          <p class="text-[11px] text-muted-foreground">连线状态</p>
+          <p class="text-[11px] text-muted-foreground">连接状态</p>
           <p class="mt-1 flex items-center gap-1 text-sm font-medium">
             <Wifi v-if="runtime.sync?.server_connected" class="h-3.5 w-3.5 text-emerald-500" />
             <WifiOff v-else class="h-3.5 w-3.5 text-amber-500" />
-            {{ runtime.session.mode === 'standalone' ? '单机模式' : runtime.sync?.server_connected ? '已连线' : '缓存待补传' }}
+            {{ runtime.session.mode === 'standalone' ? '离线模式' : runtime.sync?.server_connected ? '已连接' : '待同步' }}
           </p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
         <div class="space-y-0.5 text-xs">
-          <p class="font-medium text-foreground">导出防篡改参赛凭证（contest-report-{{ runtime.session.student_id }}.json）</p>
-          <p class="font-mono text-[11px] text-muted-foreground">
-            会话 {{ runtime.session.session_id.slice(0, 14) }}… · 链头 {{ runtime.chain_head_hash.slice(0, 14) }}… · 共 {{ runtime.chain_seq }} 条
+          <p class="font-medium text-foreground">导出参赛凭证</p>
+          <p class="text-[11px] text-muted-foreground">
+            凭证文件：<code class="select-text font-mono text-foreground/80">contest-report-{{ runtime.session.student_id }}.json</code>
           </p>
         </div>
         <button
@@ -941,16 +955,16 @@ onBeforeUnmount(() => {
           @click="exportReport"
         >
           <Download class="h-3.5 w-3.5" />
-          一键导出 JSON
+          导出参赛凭证
         </button>
       </div>
 
       <div class="rounded-lg border border-border bg-card">
         <div class="border-b border-border/70 px-4 py-2.5 text-xs font-medium text-muted-foreground">
-          最近运行记录（SHA-256 哈希链）
+          最近运行记录
         </div>
-        <div class="max-h-72 divide-y divide-border/50 overflow-y-auto px-4 text-xs">
-          <div v-for="ev in runtime.recent_events" :key="ev.seq" class="flex items-center justify-between gap-3 py-2">
+        <div v-if="visibleRecentEvents.length" class="max-h-72 divide-y divide-border/50 overflow-y-auto px-4 text-xs">
+          <div v-for="ev in visibleRecentEvents" :key="ev.seq" class="flex items-center justify-between gap-3 py-2">
             <div class="min-w-0">
               <span class="font-medium text-foreground">{{ friendlyEventLabel(ev.payload.event_type) }}</span>
               <span v-if="ev.payload.detail?.process_name" class="ml-2 text-muted-foreground">
@@ -958,9 +972,10 @@ onBeforeUnmount(() => {
                 <template v-if="ev.payload.detail?.title">（{{ ev.payload.detail.title }}）</template>
               </span>
             </div>
-            <span class="shrink-0 font-mono text-[10px] text-muted-foreground">#{{ ev.seq }} · {{ ev.entry_hash.slice(0, 8) }}</span>
+            <span class="shrink-0 font-mono text-[11px] text-muted-foreground">{{ fmtEventTime(ev.payload.occurred_at) }}</span>
           </div>
         </div>
+        <p v-else class="px-4 py-6 text-center text-xs text-muted-foreground">暂无运行记录</p>
       </div>
     </main>
 
@@ -973,14 +988,14 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-2 text-sm font-semibold tracking-tight">
           <span>算法竞赛工作坊</span>
           <span class="text-muted-foreground/50">/</span>
-          <span class="font-normal text-muted-foreground">校赛客户端</span>
+          <span class="font-normal text-muted-foreground">竞赛客户端</span>
         </div>
 
         <div class="titlebar-no-drag flex items-center gap-2">
           <button
             type="button"
             class="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            :title="isDark ? '切换浅色外观' : '切换深色外观'"
+            :title="isDark ? '切换至浅色外观' : '切换至深色外观'"
             @click="toggleTheme"
           >
             <Sun v-if="isDark" class="h-4 w-4" />
@@ -992,7 +1007,7 @@ onBeforeUnmount(() => {
       <main class="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center px-6 py-8">
         <!-- 简洁 4 步进度指示 -->
         <div class="mb-6 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span :class="currentStep === 1 ? 'font-medium text-foreground' : ''">1. 选择比赛</span>
+          <span :class="currentStep === 1 ? 'font-medium text-foreground' : ''">1. 选择赛事</span>
           <span class="text-border">/</span>
           <span :class="currentStep === 2 ? 'font-medium text-foreground' : ''">2. 参赛须知</span>
           <span class="text-border">/</span>
@@ -1006,16 +1021,16 @@ onBeforeUnmount(() => {
           class="mb-4 flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-sm text-destructive"
         >
           <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{{ error }}</span>
+          <span class="select-text">{{ error }}</span>
         </div>
 
-        <!-- 步骤 1：自动发现比赛 -->
+        <!-- 步骤 1：选择参赛赛事 -->
         <section v-if="!policy" class="space-y-5">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
-              <h1 class="text-xl font-semibold tracking-tight">选择今天参加的比赛</h1>
+              <h1 class="text-xl font-semibold tracking-tight">选择参赛赛事</h1>
               <p class="mt-1 text-sm text-muted-foreground">
-                选好比赛后完成队长登录和环境检查，即可在客户端内置浏览器直接进入牛客做题。
+                请选择本场赛事，完成队长身份验证与赛前环境检查后即可进入竞赛页面。
               </p>
             </div>
             <button
@@ -1031,7 +1046,7 @@ onBeforeUnmount(() => {
 
           <div v-if="loadingContests" class="flex items-center gap-2 rounded-lg border border-border p-6 text-sm text-muted-foreground">
             <Loader2 class="h-4 w-4 animate-spin" />
-            正在获取比赛列表…
+            正在获取赛事列表…
           </div>
 
           <div v-else-if="openContests.length > 0" class="space-y-2.5">
@@ -1078,10 +1093,10 @@ onBeforeUnmount(() => {
 
           <div v-else class="space-y-3 rounded-lg border border-border bg-card p-6 text-center">
             <p class="text-sm font-medium">
-              {{ offlineBanner ? '暂时无法连接比赛服务器' : '当前没有正在开放的线上比赛' }}
+              {{ offlineBanner ? '无法连接赛事服务器' : '当前暂无开放中的赛事' }}
             </p>
             <p class="text-xs leading-relaxed text-muted-foreground">
-              如果考场处于断网状态，请点击下方导入监考老师发放的离线比赛文件。
+              如考场处于离线环境，请导入组委会发放的离线赛事配置文件。
             </p>
             <div class="flex justify-center gap-2 pt-1">
               <button
@@ -1091,7 +1106,7 @@ onBeforeUnmount(() => {
                 @click="importOfflineContest"
               >
                 <FileUp class="h-3.5 w-3.5" />
-                导入离线比赛文件
+                导入离线配置
               </button>
               <button
                 type="button"
@@ -1110,14 +1125,14 @@ onBeforeUnmount(() => {
               @click="showAdvanced = !showAdvanced"
             >
               <ChevronDown class="h-3.5 w-3.5 transition-transform" :class="showAdvanced && 'rotate-180'" />
-              线下比赛文件 / 切换服务器
+              离线配置与高级设置
             </button>
 
             <div v-if="showAdvanced" class="mt-3 space-y-3 rounded-lg border border-border/80 bg-muted/30 p-4">
               <div class="flex items-center justify-between gap-3">
                 <div>
-                  <p class="text-xs font-medium">导入线下比赛文件</p>
-                  <p class="text-[11px] text-muted-foreground">断网考场专用，选择组委会分发的 .json 文件</p>
+                  <p class="text-xs font-medium">导入离线赛事配置</p>
+                  <p class="text-[11px] text-muted-foreground">仅限离线考场使用，请选择组委会发放的配置文件（.json）</p>
                 </div>
                 <button
                   type="button"
@@ -1131,7 +1146,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="grid gap-2.5 border-t border-border/60 pt-3 sm:grid-cols-2">
                 <label class="space-y-1 text-xs">
-                  <span class="text-muted-foreground">服务器地址</span>
+                  <span class="text-muted-foreground">服务地址</span>
                   <input
                     v-model="apiBaseUrl"
                     class="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs"
@@ -1139,11 +1154,11 @@ onBeforeUnmount(() => {
                   />
                 </label>
                 <label class="space-y-1 text-xs">
-                  <span class="text-muted-foreground">比赛代码（选填）</span>
+                  <span class="text-muted-foreground">赛事标识（选填）</span>
                   <div class="flex gap-1.5">
                     <input
                       v-model="manualSlug"
-                      placeholder="如 2026-spring"
+                      placeholder="例如 2026-spring"
                       class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs"
                     />
                     <button
@@ -1170,43 +1185,43 @@ onBeforeUnmount(() => {
               @click="policy = null"
             >
               <ArrowLeft class="h-3.5 w-3.5" />
-              返回选择比赛
+              返回选择赛事
             </button>
             <h1 class="text-xl font-semibold tracking-tight">{{ policy.title }}</h1>
-            <p class="text-sm text-muted-foreground">开始前，请花 10 秒了解客户端在比赛期间的工作方式。</p>
+            <p class="text-sm text-muted-foreground">请仔细阅读以下参赛须知，确认同意后继续。</p>
           </div>
 
           <div class="divide-y divide-border/70 rounded-lg border border-border bg-card">
             <div class="flex items-start gap-3 p-4">
               <Globe class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="text-sm font-medium">在内置牛客浏览器中查看题目与提交代码</p>
+                <p class="text-sm font-medium">内置竞赛浏览器</p>
                 <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  支持牛客账号密码及微信/QQ 扫码登录；比赛期间仅放行本场赛事页面，拦截无关网站与站内题解讨论。
+                  题目浏览与代码提交将在客户端内置浏览器中进行，支持牛客账号密码及微信、QQ 扫码登录；比赛期间仅放行本场赛事页面，禁止访问其他站点及无关内容。
                 </p>
               </div>
             </div>
             <div class="flex items-start gap-3 p-4">
               <Laptop class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="text-sm font-medium">仅检查桌面上打开的可见窗口，不锁机不强杀</p>
+                <p class="text-sm font-medium">桌面环境监测</p>
                 <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  不扫描后台服务进程，不修改系统设置。若桌面出现 AI 工具或通讯软件窗口，仅在顶栏提醒并记录，不打断提交。
+                  比赛期间将持续检测桌面打开的窗口并记录异常状态，客户端不会修改系统设置或强制关闭本地程序。如检测到受限软件窗口，系统将在顶部提醒并记录，请立即关闭。
                 </p>
               </div>
             </div>
             <div class="flex items-start gap-3 p-4">
               <Camera class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="text-sm font-medium">{{ isPolicyStandalone ? '在场时长与运行日志' : '屏幕抓拍与在场时长' }}</p>
-                <p v-if="scheduledScreenshotRange" class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  绑定在线会话后，客户端每 {{ scheduledScreenshotRange }} 秒自动抓拍桌面屏幕。监考员也可以手动抓拍。
+                <p class="text-sm font-medium">{{ isPolicyStandalone ? '在场时长与运行记录' : '桌面抓拍与运行记录' }}</p>
+                <p v-if="hasScheduledScreenshot" class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  比赛期间客户端将按赛事策略定期自动抓拍桌面画面，监考人员亦可按需抽查；系统同时记录在场时长与运行日志，用于赛后核验。
                 </p>
                 <p v-else-if="!isPolicyStandalone" class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  本场定时截图已关闭。在线监考期间，监考员可手动抓拍桌面屏幕。客户端会记录在场时长。
+                  本场赛事未开启定时抓拍；比赛期间监考人员可按需抽查桌面画面，系统同时记录在场时长与运行日志，用于赛后核验。
                 </p>
                 <p v-else class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  离线单机模式在本地记录在场时长与运行日志，用于赛后复核。
+                  离线模式下将在本地记录在场时长与运行日志，赛后请导出参赛凭证提交组委会核验。
                 </p>
               </div>
             </div>
@@ -1215,7 +1230,7 @@ onBeforeUnmount(() => {
           <label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3.5 py-3 text-sm">
             <input v-model="consentChecked" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-input accent-primary" />
             <span class="text-xs leading-relaxed">
-              我已阅读并同意以上参赛须知，确认以本队队长身份遵守比赛纪律。
+              本人已阅读并知晓上述参赛须知，承诺以本队队长身份严格遵守赛事纪律。
             </span>
           </label>
 
@@ -1230,7 +1245,7 @@ onBeforeUnmount(() => {
           </button>
         </section>
 
-        <!-- 步骤 3：队长登录 / 线下应急 -->
+        <!-- 步骤 3：队长登录 / 离线应急 -->
         <section v-else-if="!isRunning" class="space-y-5">
           <div class="space-y-1">
             <button
@@ -1243,19 +1258,19 @@ onBeforeUnmount(() => {
               返回参赛须知
             </button>
             <h1 class="text-xl font-semibold tracking-tight">
-              {{ useOfflineMode ? '填写队伍信息（单机应急模式）' : '请由本队队长登录' }}
+              {{ useOfflineMode ? '填写参赛信息（离线应急模式）' : '队长身份验证' }}
             </h1>
             <p class="text-sm text-muted-foreground">
               {{
                 useOfflineMode
-                  ? '全程无需联网，比赛结束后在「本场摘要」导出凭证提交给监考老师即可。'
-                  : '用工作坊账号扫码登录并验证队长身份。'
+                  ? '无需连接监考服务器；比赛结束后请在「运行摘要」中导出参赛凭证并提交监考人员核验。'
+                  : '请由本队队长使用工作坊账号完成登录与设备绑定。'
               }}
             </p>
           </div>
 
-          <div v-if="resumable" class="rounded-lg border border-border bg-muted/40 px-4 py-3 text-xs leading-relaxed">
-            检测到本机上次比赛记录：<strong>{{ resumable.team_code }} · {{ resumable.team_name }}</strong>（{{ resumable.display_name }}）。重新登录后会自动延续原会话。
+          <div v-if="resumableForCurrentMode" class="rounded-lg border border-border bg-muted/40 px-4 py-3 text-xs leading-relaxed">
+            检测到本机存在本场参赛记录：<strong>{{ resumableForCurrentMode.team_code }} · {{ resumableForCurrentMode.team_name }}</strong>（{{ resumableForCurrentMode.display_name }}）。重新登录后将自动恢复原会话。
           </div>
 
           <div v-if="!useOfflineMode" class="space-y-4 rounded-lg border border-border bg-card p-6">
@@ -1267,10 +1282,10 @@ onBeforeUnmount(() => {
             >
               <Loader2 v-if="qrLoginActive && !workshopQr" class="h-4 w-4 animate-spin" />
               <QrCode v-else class="h-4 w-4" />
-              用工作坊账号扫码登录
+              使用工作坊账号扫码登录
             </button>
             <div v-if="workshopQr" class="space-y-3 rounded-md border border-border p-4 text-center">
-              <p class="text-sm font-medium">在手机工作坊「个人中心」打开扫码并确认登录</p>
+              <p class="text-sm font-medium">请打开手机端工作坊「个人中心」扫描二维码并确认登录</p>
               <div v-if="qrSeconds > 0" class="inline-flex rounded-sm bg-white p-3">
                 <img :src="workshopQr.image" alt="工作坊账号登录二维码" class="h-40 w-40" />
               </div>
@@ -1293,10 +1308,10 @@ onBeforeUnmount(() => {
             >
               <Loader2 v-if="busy && !qrLoginActive" class="h-4 w-4 animate-spin" />
               <LogIn v-else class="h-4 w-4" />
-              {{ busy && !qrLoginActive ? '正在等待浏览器完成授权…' : '用浏览器登录工作坊' }}
+              {{ busy && !qrLoginActive ? '正在等待浏览器完成授权…' : '使用浏览器登录工作坊' }}
             </button>
             <p class="text-center text-xs text-muted-foreground">
-              每支队伍仅需队长在一台电脑登录；客户端不会接触你的密码。
+              每支队伍仅需由队长在一台参赛设备登录，客户端不采集账号密码。
             </p>
           </div>
 
@@ -1308,25 +1323,25 @@ onBeforeUnmount(() => {
               </label>
               <label class="space-y-1 text-xs">
                 <span class="font-medium">队伍名称</span>
-                <input v-model="offlineForm.teamName" required placeholder="例如 韶关一队" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" />
+                <input v-model="offlineForm.teamName" required placeholder="请输入队伍名称" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" />
               </label>
               <label class="space-y-1 text-xs">
                 <span class="font-medium">队长学号</span>
-                <input v-model="offlineForm.studentId" required placeholder="11 位学号" class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm" />
+                <input v-model="offlineForm.studentId" required placeholder="请输入队长学号" class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm" />
               </label>
               <label class="space-y-1 text-xs">
                 <span class="font-medium">队长姓名</span>
-                <input v-model="offlineForm.displayName" required placeholder="真实姓名" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" />
+                <input v-model="offlineForm.displayName" required placeholder="请输入队长真实姓名" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" />
               </label>
             </div>
 
             <label v-if="needsPinForFallback" class="block space-y-1 text-xs">
-              <span class="font-medium">现场监考应急口令</span>
+              <span class="font-medium">现场应急口令</span>
               <input
                 v-model="offlineForm.emergencyPin"
                 required
                 type="password"
-                placeholder="由现场监考老师广播的 6 位应急口令"
+                placeholder="请输入现场监考人员公布的应急口令"
                 class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-sm"
               />
             </label>
@@ -1336,7 +1351,7 @@ onBeforeUnmount(() => {
               class="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               :disabled="busy"
             >
-              进入赛前环境检查
+              进入环境检查
             </button>
           </form>
 
@@ -1346,7 +1361,7 @@ onBeforeUnmount(() => {
               class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               @click="useOfflineMode = !useOfflineMode; error = ''"
             >
-              {{ useOfflineMode ? '返回工作坊账号登录' : '服务器故障或无法联网？切换线下应急模式' }}
+              {{ useOfflineMode ? '返回工作坊账号登录' : '无法连接监考服务器？切换至离线应急模式' }}
             </button>
           </div>
         </section>
@@ -1373,18 +1388,26 @@ onBeforeUnmount(() => {
 
           <div v-if="precheckLoading || !precheckResult" class="flex items-center gap-2 rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
             <Loader2 class="h-4 w-4 animate-spin" />
-            正在检测当前屏幕可见窗口与系统权限…
+            正在检测桌面环境与系统权限…
           </div>
 
           <template v-else>
             <div class="divide-y divide-border/70 rounded-lg border border-border bg-card text-xs">
               <div class="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
-                  <p class="font-medium text-foreground">可见窗口检测引擎</p>
-                  <p class="mt-0.5 text-muted-foreground">{{ precheckResult.scan.detector_detail }}</p>
+                  <p class="font-medium text-foreground">桌面环境检测</p>
+                  <p class="mt-0.5 text-muted-foreground">
+                    {{
+                      precheckResult.scan.detector_status === 'OK'
+                        ? '检测状态正常，已准备就绪。'
+                        : precheckResult.scan.detector_status === 'UNSUPPORTED'
+                          ? '当前桌面环境受限，系统将记录受限状态，请配合现场监考人员核查。'
+                          : '环境检测暂不可用，请点击「重新检测」或联系现场监考人员。'
+                    }}
+                  </p>
                 </div>
                 <span
-                  class="rounded border px-2 py-0.5 font-medium"
+                  class="shrink-0 rounded border px-2 py-0.5 font-medium"
                   :class="
                     precheckResult.scan.detector_status === 'OK'
                       ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
@@ -1395,10 +1418,10 @@ onBeforeUnmount(() => {
                 >
                   {{
                     precheckResult.scan.detector_status === 'OK'
-                      ? `正常（${precheckResult.scan.visible_count} 个可见窗口）`
+                      ? '正常'
                       : precheckResult.scan.detector_status === 'UNSUPPORTED'
-                        ? '系统受限'
-                        : '检测异常'
+                        ? '受限'
+                        : '异常'
                   }}
                 </span>
               </div>
@@ -1407,7 +1430,7 @@ onBeforeUnmount(() => {
                 <div>
                   <p class="font-medium text-foreground">macOS 屏幕录制权限</p>
                   <p class="mt-0.5 text-muted-foreground">
-                    用于读取浏览器标签标题与在线抽查截图；未授权时仍可检测独立 App 窗口。
+                    用于赛事期间的桌面环境核查与屏幕抓拍，请先完成系统授权。
                   </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
@@ -1419,7 +1442,7 @@ onBeforeUnmount(() => {
                         : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-400'
                     "
                   >
-                    {{ precheckResult.screen_permission === 'granted' ? '已授权' : '未授权' }}
+                    {{ precheckResult.screen_permission === 'granted' ? '已授权' : '待授权' }}
                   </span>
                   <button
                     v-if="precheckResult.screen_permission !== 'granted'"
@@ -1427,7 +1450,7 @@ onBeforeUnmount(() => {
                     class="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-accent"
                     @click="bridge?.openScreenSettings()"
                   >
-                    打开设置
+                    前往设置
                   </button>
                 </div>
               </div>
@@ -1440,7 +1463,7 @@ onBeforeUnmount(() => {
             >
               <div class="flex items-center gap-2 text-xs font-semibold text-destructive">
                 <AlertTriangle class="h-4 w-4 shrink-0" />
-                检测到以下未允许的可见窗口，请关闭后点击「重新检测」
+                检测到以下受限窗口，请关闭后点击「重新检测」
               </div>
               <ul class="space-y-1.5 text-xs">
                 <li
@@ -1471,14 +1494,14 @@ onBeforeUnmount(() => {
               class="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-400"
             >
               <CheckCircle2 class="h-4 w-4 shrink-0" />
-              未检测到未允许的可见窗口，可以进入牛客比赛浏览器。
+              环境检查通过，可以进入竞赛浏览器。
             </div>
 
             <div
               v-if="precheckResult.has_blocking_violations && precheckCanBypass"
               class="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-300"
             >
-              已获得{{ precheckBypassSource === 'proctor_session' ? '监考员单机豁免' : '赛事策略豁免' }}，可暂时进入牛客比赛浏览器；进入后后台仍会持续记录可见受限窗口状态。
+              已获得本场赛事放行许可，可进入竞赛浏览器；比赛期间系统仍将持续记录桌面窗口状态。
             </div>
 
             <div class="space-y-2">
@@ -1492,17 +1515,15 @@ onBeforeUnmount(() => {
                 <ShieldCheck v-else class="h-4 w-4" />
                 {{
                   precheckResult.has_blocking_violations && !precheckCanBypass
-                    ? '请先关闭上方必关窗口'
-                    : precheckResult.has_blocking_violations && precheckCanBypass
-                      ? '使用豁免进入牛客比赛浏览器'
-                      : '进入牛客比赛浏览器'
+                    ? '请先关闭上述受限窗口'
+                    : '进入竞赛浏览器'
                 }}
               </button>
               <p
                 v-if="precheckResult.has_blocking_violations && !precheckCanBypass"
                 class="text-center text-xs text-muted-foreground"
               >
-                如因测试或特殊情况需临时放行，可由监考员在后台开启「赛前豁免」后自动解锁。
+                如存在特殊情况，请联系现场监考人员协助处理。
               </p>
             </div>
           </template>

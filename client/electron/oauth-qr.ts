@@ -33,11 +33,26 @@ export async function runWorkshopOAuthQr(params: {
       body: JSON.stringify(body),
       signal: controller.signal,
     })
-    if (!response.ok) {
-      const failure = await response.json().catch(() => null) as { detail?: unknown } | null
-      throw new Error(typeof failure?.detail === 'string' ? failure.detail : '无法连接工作坊扫码登录服务')
+    const raw = await response.text()
+    let parsed: unknown = null
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        parsed = null
+      }
     }
-    return await response.json() as T
+    if (!response.ok) {
+      const detail =
+        parsed && typeof parsed === 'object' && 'detail' in parsed && typeof (parsed as { detail: unknown }).detail === 'string'
+          ? (parsed as { detail: string }).detail
+          : '无法连接工作坊扫码登录服务'
+      throw new Error(detail)
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('工作坊扫码登录服务返回异常响应，请稍后重试')
+    }
+    return parsed as T
   }
 
   try {

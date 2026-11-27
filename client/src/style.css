@@ -74,8 +74,15 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased selection:bg-primary/15;
+    @apply bg-background text-foreground antialiased selection:bg-primary/15 select-none;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
   }
 }
 

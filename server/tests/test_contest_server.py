@@ -747,3 +747,87 @@ def test_active_contests_receive_new_default_forbidden_patterns(client, proctor_
     assert "workbuddy" in ai_rule["process_patterns"]
     assert "codebuddy" in ai_rule["process_patterns"]
     assert "workbuddy" in ai_rule["title_patterns"]
+
+
+def test_bind_ignores_stale_resume_session_id_and_avoids_collision(client, proctor_headers):
+    _create_sample_contest(client, proctor_headers)
+    _import_sample_team(client, proctor_headers)
+    client.post(
+        "/api/contests/2026-spring/teams/import",
+        headers=proctor_headers,
+        json={
+            "teams": [
+                {
+                    "team_code": "T02",
+                    "team_name": "韶关二队",
+                    "captain_student_id": "24125023007",
+                    "captain_name": "赵六",
+                }
+            ]
+        },
+    )
+    consent_at = datetime.now(UTC).isoformat()
+
+    first = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "shared-lab-pc",
+            "platform": "darwin",
+            "hostname": "LAB-01",
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert first.status_code == 200, first.text
+    authoritative_sid = first.json()["session_id"]
+
+    # 本机残留旧的或离线模式生成的 session_id 重登，服务端应平稳恢复原会话而非 409 死锁
+    stale_resume = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "shared-lab-pc",
+            "platform": "darwin",
+            "hostname": "LAB-01",
+            "resume_session_id": "stale-standalone-uuid",
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert stale_resume.status_code == 200, stale_resume.text
+    assert stale_resume.json()["resumed"] is True
+    assert stale_resume.json()["session_id"] == authoritative_sid
+
+    # 公用电脑上第二支队伍首次绑定时携带了上一队的 resume_session_id，不得触发唯一键冲突
+    second_team = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "2026-spring",
+            "machine_id": "shared-lab-pc",
+            "platform": "darwin",
+            "hostname": "LAB-01",
+            "resume_session_id": authoritative_sid,
+            "consent_version": "2026.1",
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023007",
+            "dev_display_name": "赵六",
+        },
+    )
+    assert second_team.status_code == 200, second_team.text
+    assert second_team.json()["session_id"] != authoritative_sid
+
+
+def test_api_base_url_rejects_nowcoder_host(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    bad_patch = client.patch(
+        f"/api/contests/{contest['slug']}",
+        headers=proctor_headers,
+        json={"api_base_url": "https://ac.nowcoder.com/acm/contest/144941"},
+    )
+    assert bad_patch.status_code == 400
+    assert "牛客比赛地址" in bad_patch.json()["detail"]

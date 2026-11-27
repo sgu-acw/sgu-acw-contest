@@ -157,7 +157,7 @@ function saved(row: ContestRecord) {
   panel.value = 'detail'
   section.value = 'info'
   showDetail.value = true
-  notice.value = creating ? '比赛已创建' : '比赛设置已保存'
+  notice.value = creating ? '赛事已创建' : '赛事配置已保存'
 }
 
 async function downloadPolicy(slug: string) {
@@ -232,12 +232,12 @@ async function importTeams() {
     >
       <div class="space-y-3 border-b border-border px-4 py-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-sm font-semibold">赛事列表</h2>
+          <h2 class="select-none text-sm font-semibold">赛事列表</h2>
           <button type="button" class="contest-button-primary" :disabled="saving" @click="beginCreate">
-            <Plus class="h-4 w-4" />新建比赛
+            <Plus class="h-4 w-4" />新建赛事
           </button>
         </div>
-        <div class="grid grid-cols-2 gap-2" aria-label="比赛状态" role="group">
+        <div class="grid grid-cols-2 gap-2" aria-label="赛事状态" role="group">
           <button type="button" class="contest-button" :class="{ 'bg-accent': !archive }" :aria-pressed="!archive" :disabled="saving" @click="setArchive(false)">未结束</button>
           <button type="button" class="contest-button" :class="{ 'bg-accent': archive }" :aria-pressed="archive" :disabled="saving" @click="setArchive(true)">已结束</button>
         </div>
@@ -261,12 +261,12 @@ async function importTeams() {
           </button>
         </li>
       </ul>
-      <p v-else class="px-4 py-5 text-sm text-muted-foreground">{{ archive ? '暂无已结束的比赛' : '暂无未结束的比赛' }}</p>
+      <p v-else class="select-none px-4 py-5 text-sm text-muted-foreground">{{ archive ? '暂无已结束的赛事' : '暂无未结束的赛事' }}</p>
     </section>
 
     <section class="min-w-0 rounded-lg border border-border bg-card" :class="{ 'hidden lg:block': !showDetail }">
       <div v-if="panel === 'create'" class="space-y-4 p-4 sm:p-5">
-        <h2 class="text-base font-semibold">新建比赛</h2>
+        <h2 class="select-none text-base font-semibold">新建赛事</h2>
         <ContestSettingsForm @saved="saved" @busy="saving = $event" @cancel="backToList" />
       </div>
 
@@ -277,13 +277,13 @@ async function importTeams() {
           </button>
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 space-y-1">
-              <h2 class="break-words text-lg font-semibold">{{ contest?.title }}</h2>
-              <p v-if="contest" class="break-all text-sm text-muted-foreground">
+              <h2 class="select-text break-words text-lg font-semibold">{{ contest?.title }}</h2>
+              <p v-if="contest" class="select-text break-all text-sm text-muted-foreground">
                 {{ phaseLabel(contest) }} · {{ contest.slug }}
               </p>
             </div>
             <button v-if="panel === 'detail' && section === 'info'" type="button" class="contest-button" @click="editSettings()">
-              编辑设置
+              编辑配置
             </button>
           </div>
           <div v-if="panel === 'detail'" class="flex flex-wrap gap-2" role="group" aria-label="赛事详情">
@@ -310,18 +310,18 @@ async function importTeams() {
               <div><dt class="text-muted-foreground">开始时间</dt><dd>{{ formatDate(displayedContest.start_at) }}</dd></div>
               <div><dt class="text-muted-foreground">结束时间</dt><dd>{{ formatDate(displayedContest.end_at) }}</dd></div>
               <div><dt class="text-muted-foreground">运行模式</dt><dd>{{ modeLabel(displayedContest.mode) }}</dd></div>
-              <div><dt class="text-muted-foreground">断网后进入离线模式</dt><dd>{{ displayedContest.fallback === 'pin' ? '需要应急口令' : '允许直接进入' }}</dd></div>
+              <div><dt class="text-muted-foreground">断网应急降级策略</dt><dd>{{ displayedContest.fallback === 'pin' ? '需验证应急口令' : '允许直接切换' }}</dd></div>
               <div><dt class="text-muted-foreground">赛前检查豁免</dt><dd>{{ displayedContest.allow_precheck_bypass ? '已开启' : '已关闭' }}</dd></div>
               <div><dt class="text-muted-foreground">应急口令</dt><dd>{{ displayedContest.has_unlock_pin ? '已设置' : '未设置' }}</dd></div>
               <div><dt class="text-muted-foreground">心跳间隔</dt><dd>{{ displayedContest.heartbeat_interval_sec }} 秒</dd></div>
               <div><dt class="text-muted-foreground">窗口扫描间隔</dt><dd>{{ displayedContest.window_scan_interval_sec }} 秒</dd></div>
-              <div class="sm:col-span-2"><dt class="text-muted-foreground">比赛入口</dt><dd class="break-all">{{ displayedContest.contest_url }}</dd></div>
+              <div class="sm:col-span-2"><dt class="text-muted-foreground">牛客比赛地址</dt><dd class="break-all">{{ displayedContest.contest_url }}</dd></div>
               <div class="sm:col-span-2"><dt class="text-muted-foreground">监考服务地址</dt><dd class="break-all">{{ displayedContest.api_base_url }}</dd></div>
             </dl>
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
               <div class="min-w-0 space-y-1 text-sm">
-                <h3 class="font-semibold">定时截图</h3>
-                <p class="text-muted-foreground">{{ screenshotSummary }}</p>
+                <h3 class="select-none font-semibold">定时截图</h3>
+                <p class="select-none text-muted-foreground">{{ screenshotSummary }}</p>
               </div>
               <button type="button" class="contest-button" @click="editSettings(true)">设置定时截图</button>
             </div>
@@ -335,13 +335,13 @@ async function importTeams() {
               </dl>
             </details>
             <button type="button" class="contest-button" :disabled="exporting" @click="downloadPolicy(displayedContest.slug)">
-              <Download class="h-4 w-4" />{{ exporting ? '正在导出…' : '导出离线策略' }}
+              <Download class="h-4 w-4" />{{ exporting ? '正在导出…' : '导出离线配置' }}
             </button>
           </template>
 
           <template v-else>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-sm font-semibold">参赛队伍与成员</h3>
+              <h3 class="select-none text-sm font-semibold">参赛队伍与成员</h3>
               <button type="button" class="contest-button" :aria-expanded="showImport" :disabled="importing" @click="showImport = !showImport">
                 <Upload class="h-4 w-4" />导入名单
               </button>
@@ -372,9 +372,9 @@ async function importTeams() {
               {{ teamsError }}
               <button type="button" class="contest-button text-foreground" :disabled="loadingTeams" @click="loadTeams()"><RefreshCw class="h-4 w-4" />重试</button>
             </p>
-            <p v-else-if="loadingTeams" class="text-sm text-muted-foreground" role="status">正在读取参赛名单…</p>
+            <p v-else-if="loadingTeams" class="select-none text-sm text-muted-foreground" role="status">正在读取参赛名单…</p>
             <template v-else>
-              <p class="text-sm text-muted-foreground" role="status">显示 {{ filteredTeams.length }} / {{ teams.length }} 支队伍 · {{ memberCount }} 人</p>
+              <p class="select-none text-sm text-muted-foreground" role="status">共显示 {{ filteredTeams.length }} / {{ teams.length }} 支队伍 · {{ memberCount }} 人</p>
               <div v-if="filteredTeams.length" class="divide-y divide-border rounded-md border border-border">
                 <section v-for="team in filteredTeams" :key="team.id" class="px-3 py-3">
                   <h4 class="break-words text-sm font-medium">
@@ -384,12 +384,12 @@ async function importTeams() {
                     <li v-for="member in team.members" :key="member.student_id" class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,10rem)_auto]">
                       <span class="break-words">{{ member.display_name }}</span>
                       <span class="col-start-1 row-start-2 break-all font-mono text-xs text-muted-foreground sm:col-start-auto sm:row-start-auto">{{ member.student_id }}</span>
-                      <span class="col-start-2 row-start-1 text-xs text-muted-foreground sm:col-start-auto sm:row-start-auto">{{ member.role === 'captain' ? '队长' : '队员' }}</span>
+                      <span class="select-none col-start-2 row-start-1 text-xs text-muted-foreground sm:col-start-auto sm:row-start-auto">{{ member.role === 'captain' ? '队长' : '队员' }}</span>
                     </li>
                   </ul>
                 </section>
               </div>
-              <p v-else class="rounded-md border border-border p-4 text-center text-sm text-muted-foreground">
+              <p v-else class="select-none rounded-md border border-border p-4 text-center text-sm text-muted-foreground">
                 {{ teams.length ? '没有符合筛选条件的成员' : '暂未登记参赛队伍' }}
               </p>
             </template>
@@ -399,7 +399,7 @@ async function importTeams() {
 
       <div v-else class="space-y-3 p-5">
         <button type="button" class="contest-button lg:hidden" @click="backToList"><ArrowLeft class="h-4 w-4" />返回赛事列表</button>
-        <p class="text-sm text-muted-foreground">从列表选择一场比赛。</p>
+        <p class="select-none text-sm text-muted-foreground">请从左侧列表选择赛事。</p>
       </div>
     </section>
   </div>
