@@ -4,23 +4,23 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 210 20% 98.5%;
+    --foreground: 222.2 47.4% 11.2%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 222.2 47.4% 11.2%;
     --primary: 222.2 47.4% 11.2%;
     --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
+    --secondary: 210 20% 95%;
     --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
+    --muted: 210 20% 95%;
+    --muted-foreground: 215.4 16.3% 44%;
+    --accent: 210 24% 93.5%;
     --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 0 72% 51%;
     --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
+    --border: 214.3 22% 89.5%;
+    --input: 214.3 22% 86%;
+    --ring: 222.2 47.4% 11.2%;
     --radius: 0.5rem;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
@@ -28,45 +28,45 @@
   @media (prefers-color-scheme: dark) {
     :root:not(.light) {
       color-scheme: dark;
-      --background: 240 6% 7%;
-      --foreground: 240 6% 93%;
-      --card: 240 5% 10%;
-      --card-foreground: 240 6% 93%;
-      --primary: 240 6% 93%;
-      --primary-foreground: 240 6% 10%;
-      --secondary: 240 4% 16%;
-      --secondary-foreground: 240 6% 93%;
-      --muted: 240 4% 16%;
-      --muted-foreground: 240 5% 65%;
-      --accent: 240 4% 16%;
-      --accent-foreground: 240 6% 93%;
-      --destructive: 0 63% 45%;
+      --background: 240 6% 6.5%;
+      --foreground: 240 5% 94%;
+      --card: 240 5.5% 10%;
+      --card-foreground: 240 5% 94%;
+      --primary: 240 5% 94%;
+      --primary-foreground: 240 6% 9%;
+      --secondary: 240 4.5% 15.5%;
+      --secondary-foreground: 240 5% 94%;
+      --muted: 240 4.5% 15%;
+      --muted-foreground: 240 5% 64%;
+      --accent: 240 4.5% 16.5%;
+      --accent-foreground: 240 5% 94%;
+      --destructive: 0 65% 50%;
       --destructive-foreground: 0 0% 98%;
       --border: 240 5% 19%;
-      --input: 240 5% 19%;
-      --ring: 240 5% 60%;
+      --input: 240 5% 22%;
+      --ring: 240 5% 65%;
     }
   }
 
   :root.dark {
     color-scheme: dark;
-    --background: 240 6% 7%;
-    --foreground: 240 6% 93%;
-    --card: 240 5% 10%;
-    --card-foreground: 240 6% 93%;
-    --primary: 240 6% 93%;
-    --primary-foreground: 240 6% 10%;
-    --secondary: 240 4% 16%;
-    --secondary-foreground: 240 6% 93%;
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 65%;
-    --accent: 240 4% 16%;
-    --accent-foreground: 240 6% 93%;
-    --destructive: 0 63% 45%;
+    --background: 240 6% 6.5%;
+    --foreground: 240 5% 94%;
+    --card: 240 5.5% 10%;
+    --card-foreground: 240 5% 94%;
+    --primary: 240 5% 94%;
+    --primary-foreground: 240 6% 9%;
+    --secondary: 240 4.5% 15.5%;
+    --secondary-foreground: 240 5% 94%;
+    --muted: 240 4.5% 15%;
+    --muted-foreground: 240 5% 64%;
+    --accent: 240 4.5% 16.5%;
+    --accent-foreground: 240 5% 94%;
+    --destructive: 0 65% 50%;
     --destructive-foreground: 0 0% 98%;
     --border: 240 5% 19%;
-    --input: 240 5% 19%;
-    --ring: 240 5% 60%;
+    --input: 240 5% 22%;
+    --ring: 240 5% 65%;
   }
 
   * {
@@ -99,19 +99,33 @@
 
 @layer components {
   .contest-input {
-    @apply block h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50;
+    @apply block h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground transition-colors placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:border-foreground/50 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .contest-button,
-  .contest-button-primary {
-    @apply inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50;
+  .contest-button-primary,
+  .contest-button-danger,
+  .contest-button-ghost {
+    @apply inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .contest-button {
-    @apply border border-border bg-background hover:bg-accent;
+    @apply border border-border bg-card text-foreground hover:bg-accent;
   }
 
   .contest-button-primary {
     @apply bg-primary text-primary-foreground hover:opacity-90;
+  }
+
+  .contest-button-danger {
+    @apply border border-destructive/35 bg-destructive/10 text-destructive hover:bg-destructive hover:text-destructive-foreground;
+  }
+
+  .contest-button-ghost {
+    @apply text-muted-foreground hover:bg-accent hover:text-foreground;
+  }
+
+  .contest-card {
+    @apply rounded-xl border border-border/90 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)];
   }
 }

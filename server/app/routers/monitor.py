@@ -99,6 +99,7 @@ def contest_overview(
                     "team_name": team.team_name,
                     "captain_student_id": team.captain_student_id,
                     "captain_name": team.captain_name,
+                    "is_auto_registered": bool(team.is_auto_registered),
                     "online_state": "unbound",
                     "session": None,
                 }
@@ -133,6 +134,7 @@ def contest_overview(
                 "team_name": team.team_name,
                 "captain_student_id": team.captain_student_id,
                 "captain_name": team.captain_name,
+                "is_auto_registered": bool(team.is_auto_registered),
                 "online_state": state,
                 "session": {
                     "session_id": sess.session_id,
@@ -171,9 +173,15 @@ def contest_overview(
         "contest": {
             "slug": contest.slug,
             "title": contest.title,
+            "start_at": _iso_utc(contest.start_at),
+            "end_at": _iso_utc(contest.end_at),
             "mode": contest.mode,
             "fallback": contest.fallback,
             "heartbeat_interval_sec": contest.heartbeat_interval_sec,
+            "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
+            "allow_unregistered_participants": bool(contest.allow_unregistered_participants),
+            "screenshot": json.loads(contest.screenshot_config_json),
+            "has_contest_password": bool(contest.contest_password),
         },
         "summary": counts,
         "items": entries,
@@ -393,6 +401,84 @@ def verify_report(
 ) -> dict:
     """监考看板在线验真离线报告 JSON（Ed25519 策略签名 + SHA-256 哈希链）。"""
     return evaluate_and_optionally_store_report(payload.report, db, persist=payload.persist)
+
+
+@router.post("/contests/{slug}/request-screenshot-all")
+def request_manual_screenshot_all(
+    slug: str,
+    proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """向当前赛事全部在线参赛设备批量下发实时抓拍指令。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    assert contest.id is not None
+
+    now = utcnow()
+    stale_after_sec = max(contest.heartbeat_interval_sec * 3, 30)
+    sessions = list(
+        db.exec(select(ContestSession).where(ContestSession.contest_id == contest.id)).all()
+    )
+    queued_sids: list[str] = []
+    for sess in sessions:
+        last_hb = _as_utc(sess.last_heartbeat_at)
+        if (
+            sess.status != "active"
+            or sess.consent_accepted_at is None
+            or last_hb is None
+            or (now - last_hb).total_seconds() > stale_after_sec
+        ):
+            continue
+        db.add(
+            ClientCommand(
+                command_id=str(uuid4()),
+                session_id=sess.session_id,
+                command_type="CAPTURE_SCREENSHOT",
+                requested_by=f"{proctor.display_name}({proctor.student_id})",
+                created_at=now,
+            )
+        )
+        queued_sids.append(sess.session_id)
+    if queued_sids:
+        db.commit()
+    return {
+        "ok": True,
+        "queued_count": len(queued_sids),
+        "session_ids": queued_sids,
+    }
+
+
+@router.get("/reports/{report_id}")
+def get_stored_report(
+    report_id: int,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """查看单份已归档参赛凭证的详细记录。"""
+    row = db.get(OfflineReportRecord, report_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="凭证记录不存在")
+    parsed = json.loads(row.report_json or "{}")
+    return {
+        "id": row.id,
+        "contest_slug": row.contest_slug,
+        "session_id": row.session_id,
+        "student_id": row.student_id,
+        "display_name": row.display_name,
+        "team_code": row.team_code,
+        "mode": row.mode,
+        "valid": row.valid,
+        "policy_valid": row.policy_valid,
+        "chain_valid": row.chain_valid,
+        "errors": json.loads(row.errors_json or "[]"),
+        "entry_count": row.entry_count,
+        "violation_count": row.violation_count,
+        "total_client_mono_ms": row.total_client_mono_ms,
+        "head_hash": row.head_hash,
+        "uploaded_at": _iso_utc(row.uploaded_at),
+        "report": parsed,
+    }
 
 
 @router.get("/contests/{slug}/reports")

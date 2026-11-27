@@ -11,6 +11,7 @@ import re
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from ..config import get_settings
@@ -94,7 +95,7 @@ def bind_client_session(
     else:
         raise HTTPException(status_code=401, detail="请先通过工作坊 OAuth 完成身份验证")
 
-    # 仅允许已登记队伍的队长登录绑定
+    # 优先匹配已登记队伍的队长；若赛事开启「允许所有未录入人员参加」，则自动登记开放参赛记录
     team = db.exec(
         select(Team).where(
             Team.contest_id == contest.id,
@@ -102,10 +103,66 @@ def bind_client_session(
         )
     ).first()
     if team is None:
-        raise HTTPException(
-            status_code=403,
-            detail="仅限已报名队伍的队长账号登录绑定，请确认当前账号是否为本队队长",
+        if not contest.allow_unregistered_participants:
+            raise HTTPException(
+                status_code=403,
+                detail="仅限已报名队伍的队长账号登录绑定，请确认当前账号是否为本队队长",
+            )
+        # 若该学号已登记为本场某支队伍的普通成员，仍遵循单队单机规则，由本队队长登录
+        existing_teams = db.exec(select(Team).where(Team.contest_id == contest.id)).all()
+        for existing_team in existing_teams:
+            try:
+                members = json.loads(existing_team.members_json or "[]")
+            except ValueError:
+                members = []
+            if any(
+                isinstance(m, dict) and str(m.get("student_id") or "").strip() == student_id
+                for m in members
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        f"您已登记为队伍 {existing_team.team_code}"
+                        f"（{existing_team.team_name}）成员，请由本队队长账号登录绑定。"
+                    ),
+                )
+
+        candidate_code = f"U-{student_id}"[:32]
+        code_taken = db.exec(
+            select(Team).where(Team.contest_id == contest.id, Team.team_code == candidate_code)
+        ).first()
+        if code_taken is not None:
+            candidate_code = f"U-{student_id[:24]}-{uuid4().hex[:4]}"[:32]
+
+        auto_team = Team(
+            contest_id=contest.id,
+            team_code=candidate_code,
+            team_name=display_name[:128],
+            captain_student_id=student_id,
+            captain_name=display_name[:64],
+            members_json=json.dumps(
+                [{"student_id": student_id, "display_name": display_name}],
+                ensure_ascii=False,
+            ),
+            is_auto_registered=True,
         )
+        db.add(auto_team)
+        try:
+            db.commit()
+            db.refresh(auto_team)
+            team = auto_team
+        except IntegrityError:
+            db.rollback()
+            team = db.exec(
+                select(Team).where(
+                    Team.contest_id == contest.id,
+                    Team.captain_student_id == student_id,
+                )
+            ).first()
+            if team is None:
+                raise HTTPException(
+                    status_code=409, detail="自动登记参赛身份失败，请重试"
+                ) from None
     assert team.id is not None
 
     existing = db.exec(

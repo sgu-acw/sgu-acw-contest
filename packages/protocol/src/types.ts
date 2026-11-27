@@ -63,6 +63,8 @@ export interface PolicyBundle {
   consent_text: string
   /** 是否允许在赛前检查存在违规窗口时豁免进入比赛浏览器（仍持续后台记录）。 */
   allow_precheck_bypass?: boolean
+  /** 是否允许未提前录入名单的工作坊用户直接登录参赛。 */
+  allow_unregistered_participants?: boolean
   browser?: BrowserPolicy
   screenshot: ScreenshotPolicy
   server_policy: ServerPolicyConfig

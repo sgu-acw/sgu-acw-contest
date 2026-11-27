@@ -235,6 +235,7 @@ class Contest(SQLModel, table=True):
     consent_version: str = Field(default="2026.1", max_length=32)
     consent_text: str = Field(default=DEFAULT_CONSENT_TEXT)
     allow_precheck_bypass: bool = Field(default=False)
+    allow_unregistered_participants: bool = Field(default=False)
 
     screenshot_config_json: str = Field(
         default='{"enabled":false,"interval_sec":180,"jitter_sec":30,"max_width":1280,"quality":60}'
@@ -264,6 +265,7 @@ class Team(SQLModel, table=True):
     captain_student_id: str = Field(index=True, max_length=32)
     captain_name: str = Field(max_length=64)
     members_json: str = Field(default="[]")
+    is_auto_registered: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow)
 
 

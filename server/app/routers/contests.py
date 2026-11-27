@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlmodel import Session, select
 
+from ..config import get_settings
 from ..crypto import generate_ed25519_keypair, hash_unlock_pin, sign_policy_bundle
 from ..db import get_session
 from ..deps import require_proctor
@@ -18,14 +20,20 @@ from ..models import (
     DEFAULT_ALLOWED_APPS,
     DEFAULT_CONSENT_TEXT,
     DEFAULT_FORBIDDEN_APPS,
+    AuditEventRecord,
+    ClientCommand,
     Contest,
     ContestSession,
+    HeartbeatRecord,
+    OfflineReportRecord,
+    PresenceIntervalRecord,
     ProctorSession,
+    ScreenshotRecord,
     Team,
     as_utc,
     build_default_browser_policy,
 )
-from ..schemas import ContestCreate, ContestUpdate, TeamImportRequest
+from ..schemas import ContestCreate, ContestUpdate, TeamImportRequest, TeamIn
 
 router = APIRouter(prefix="/api/contests", tags=["contests"])
 
@@ -101,6 +109,7 @@ def build_signed_policy(contest: Contest) -> dict[str, Any]:
         "consent_version": contest.consent_version,
         "consent_text": contest.consent_text,
         "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
+        "allow_unregistered_participants": bool(contest.allow_unregistered_participants),
         "browser": _resolved_browser_policy(contest),
         "screenshot": json.loads(contest.screenshot_config_json),
         "server_policy": {
@@ -144,6 +153,7 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
         "consent_version": contest.consent_version,
         "consent_text": contest.consent_text,
         "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
+        "allow_unregistered_participants": bool(contest.allow_unregistered_participants),
         "has_unlock_pin": bool(contest.standalone_unlock_hash),
         "public_key_pem": contest.ed25519_public_pem,
         "screenshot": json.loads(contest.screenshot_config_json),
@@ -235,6 +245,7 @@ def create_contest(
         consent_version=payload.consent_version,
         consent_text=(payload.consent_text or DEFAULT_CONSENT_TEXT).strip(),
         allow_precheck_bypass=payload.allow_precheck_bypass,
+        allow_unregistered_participants=payload.allow_unregistered_participants,
         screenshot_config_json=json.dumps(payload.screenshot.model_dump(), ensure_ascii=False),
         browser_config_json=json.dumps(browser_policy, ensure_ascii=False),
         forbidden_apps_json=json.dumps(forbidden, ensure_ascii=False),
@@ -304,8 +315,14 @@ def update_contest(
         contest.heartbeat_interval_sec = payload.heartbeat_interval_sec
     if payload.window_scan_interval_sec is not None:
         contest.window_scan_interval_sec = payload.window_scan_interval_sec
+    if payload.consent_version is not None:
+        contest.consent_version = payload.consent_version.strip()
+    if payload.consent_text is not None and payload.consent_text.strip():
+        contest.consent_text = payload.consent_text.strip()
     if payload.allow_precheck_bypass is not None:
         contest.allow_precheck_bypass = payload.allow_precheck_bypass
+    if payload.allow_unregistered_participants is not None:
+        contest.allow_unregistered_participants = payload.allow_unregistered_participants
     if payload.screenshot is not None:
         screenshot = json.loads(contest.screenshot_config_json)
         screenshot.update(payload.screenshot.model_dump(exclude_unset=True))
@@ -325,6 +342,68 @@ def update_contest(
     return _serialize_contest(contest, db)
 
 
+def _delete_session_children(db: Session, session_ids: list[str]) -> list[Path]:
+    """清理指定会话关联的子记录，返回待删除的截图文件路径。"""
+    if not session_ids:
+        return []
+    shot_paths: list[Path] = []
+    for shot in db.exec(
+        select(ScreenshotRecord).where(
+            ScreenshotRecord.session_id.in_(session_ids)  # type: ignore[attr-defined]
+        )
+    ).all():
+        shot_paths.append(Path(shot.storage_path))
+        db.delete(shot)
+    for model in (AuditEventRecord, HeartbeatRecord, PresenceIntervalRecord, ClientCommand):
+        rows = db.exec(
+            select(model).where(model.session_id.in_(session_ids))  # type: ignore[attr-defined]
+        ).all()
+        for row in rows:
+            db.delete(row)
+    return shot_paths
+
+
+def _cleanup_screenshot_files(paths: list[Path]) -> None:
+    storage_root = get_settings().storage_path
+    for path in paths:
+        try:
+            resolved = path.resolve()
+            if resolved.is_relative_to(storage_root) and resolved.is_file():
+                resolved.unlink()
+        except OSError:
+            pass
+
+
+@router.delete("/{slug}")
+def delete_contest(
+    slug: str,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """删除赛事及其所有关联队伍、会话、截图与离线凭证记录。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    assert contest.id is not None
+
+    sessions = list(
+        db.exec(select(ContestSession).where(ContestSession.contest_id == contest.id)).all()
+    )
+    shot_paths = _delete_session_children(db, [s.session_id for s in sessions])
+    for sess in sessions:
+        db.delete(sess)
+    for team in db.exec(select(Team).where(Team.contest_id == contest.id)).all():
+        db.delete(team)
+    for report in db.exec(
+        select(OfflineReportRecord).where(OfflineReportRecord.contest_slug == contest.slug)
+    ).all():
+        db.delete(report)
+    db.delete(contest)
+    db.commit()
+    _cleanup_screenshot_files(shot_paths)
+    return {"ok": True, "slug": slug}
+
+
 @router.get("/{slug}/policy")
 def get_signed_policy(slug: str, db: Session = Depends(get_session)) -> dict[str, Any]:
     """公开拉取 Ed25519 签名的赛事策略包（客户端启动在线拉取，或监考赛前导出供离线分发）。"""
@@ -332,6 +411,19 @@ def get_signed_policy(slug: str, db: Session = Depends(get_session)) -> dict[str
     if contest is None:
         raise HTTPException(status_code=404, detail="赛事不存在")
     return build_signed_policy(contest)
+
+
+def _serialize_team(team: Team, bound_team_ids: set[int]) -> dict[str, Any]:
+    return {
+        "id": team.id,
+        "team_code": team.team_code,
+        "team_name": team.team_name,
+        "captain_student_id": team.captain_student_id,
+        "captain_name": team.captain_name,
+        "members": json.loads(team.members_json),
+        "is_auto_registered": bool(team.is_auto_registered),
+        "has_session": bool(team.id in bound_team_ids),
+    }
 
 
 @router.get("/{slug}/teams")
@@ -348,17 +440,167 @@ def list_teams(
             select(Team).where(Team.contest_id == contest.id).order_by(Team.team_code)  # type: ignore[arg-type]
         ).all()
     )
-    return [
-        {
-            "id": t.id,
-            "team_code": t.team_code,
-            "team_name": t.team_name,
-            "captain_student_id": t.captain_student_id,
-            "captain_name": t.captain_name,
-            "members": json.loads(t.members_json),
-        }
-        for t in rows
-    ]
+    bound_team_ids = {
+        s.team_id
+        for s in db.exec(
+            select(ContestSession).where(ContestSession.contest_id == contest.id)
+        ).all()
+    }
+    return [_serialize_team(t, bound_team_ids) for t in rows]
+
+
+@router.post("/{slug}/teams", status_code=status.HTTP_201_CREATED)
+def create_team(
+    slug: str,
+    payload: TeamIn,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """新增单支参赛队伍。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    assert contest.id is not None
+
+    team_code = payload.team_code.strip()
+    team_name = payload.team_name.strip()
+    captain_sid = payload.captain_student_id.strip()
+    captain_name = payload.captain_name.strip()
+    if not team_code or not team_name or not captain_sid or not captain_name:
+        raise HTTPException(status_code=400, detail="请完整填写队号、队名、队长学号与队长姓名")
+
+    if db.exec(
+        select(Team).where(Team.contest_id == contest.id, Team.team_code == team_code)
+    ).first() is not None:
+        raise HTTPException(status_code=409, detail=f"队号「{team_code}」已存在")
+    if db.exec(
+        select(Team).where(Team.contest_id == contest.id, Team.captain_student_id == captain_sid)
+    ).first() is not None:
+        raise HTTPException(status_code=409, detail=f"队长学号「{captain_sid}」已存在于本场名单")
+
+    members_json = json.dumps([m.model_dump() for m in payload.members or []], ensure_ascii=False)
+    team = Team(
+        contest_id=contest.id,
+        team_code=team_code,
+        team_name=payload.team_name.strip(),
+        captain_student_id=captain_sid,
+        captain_name=payload.captain_name.strip(),
+        members_json=members_json,
+        is_auto_registered=False,
+    )
+    db.add(team)
+    db.commit()
+    db.refresh(team)
+    return _serialize_team(team, set())
+
+
+@router.patch("/{slug}/teams/{team_id}")
+def update_team(
+    slug: str,
+    team_id: int,
+    payload: TeamIn,
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """更新单支参赛队伍与成员信息。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    team = db.exec(
+        select(Team).where(Team.contest_id == contest.id, Team.id == team_id)
+    ).first()
+    if team is None:
+        raise HTTPException(status_code=404, detail="队伍不存在")
+
+    team_code = payload.team_code.strip()
+    team_name = payload.team_name.strip()
+    captain_sid = payload.captain_student_id.strip()
+    captain_name = payload.captain_name.strip()
+    if not team_code or not team_name or not captain_sid or not captain_name:
+        raise HTTPException(status_code=400, detail="请完整填写队号、队名、队长学号与队长姓名")
+
+    dup_code = db.exec(
+        select(Team).where(
+            Team.contest_id == contest.id,
+            Team.team_code == team_code,
+            Team.id != team_id,
+        )
+    ).first()
+    if dup_code is not None:
+        raise HTTPException(status_code=409, detail=f"队号「{team_code}」已被其他队伍占用")
+
+    dup_captain = db.exec(
+        select(Team).where(
+            Team.contest_id == contest.id,
+            Team.captain_student_id == captain_sid,
+            Team.id != team_id,
+        )
+    ).first()
+    if dup_captain is not None:
+        raise HTTPException(status_code=409, detail=f"队长学号「{captain_sid}」已被其他队伍占用")
+
+    team.team_code = team_code
+    team.team_name = payload.team_name.strip()
+    team.captain_student_id = captain_sid
+    team.captain_name = payload.captain_name.strip()
+    if payload.members is not None:
+        team.members_json = json.dumps(
+            [m.model_dump() for m in payload.members], ensure_ascii=False
+        )
+    team.is_auto_registered = False
+    db.add(team)
+    db.commit()
+    db.refresh(team)
+    has_sess = (
+        db.exec(
+            select(ContestSession).where(
+                ContestSession.contest_id == contest.id,
+                ContestSession.team_id == team.id,
+            )
+        ).first()
+        is not None
+    )
+    return _serialize_team(team, {team.id} if has_sess and team.id is not None else set())
+
+
+@router.delete("/{slug}/teams/{team_id}")
+def delete_team(
+    slug: str,
+    team_id: int,
+    force: bool = Query(default=False),
+    _proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """删除单支参赛队伍；若已存在参赛会话需传入 force=true 一并清理。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    team = db.exec(
+        select(Team).where(Team.contest_id == contest.id, Team.id == team_id)
+    ).first()
+    if team is None:
+        raise HTTPException(status_code=404, detail="队伍不存在")
+
+    sessions = list(
+        db.exec(
+            select(ContestSession).where(
+                ContestSession.contest_id == contest.id,
+                ContestSession.team_id == team.id,
+            )
+        ).all()
+    )
+    if sessions and not force:
+        raise HTTPException(
+            status_code=409,
+            detail="该队伍已有绑定会话记录，请确认强制删除以一并清理会话数据",
+        )
+    shot_paths = _delete_session_children(db, [s.session_id for s in sessions])
+    for sess in sessions:
+        db.delete(sess)
+    db.delete(team)
+    db.commit()
+    _cleanup_screenshot_files(shot_paths)
+    return {"ok": True, "team_id": team_id}
 
 
 @router.post("/{slug}/teams/import")

@@ -56,6 +56,7 @@ class ContestCreate(BaseModel):
     consent_version: str = Field(default="2026.1", max_length=32)
     consent_text: str | None = None
     allow_precheck_bypass: bool = False
+    allow_unregistered_participants: bool = False
     screenshot: ScreenshotPolicyIn = Field(default_factory=ScreenshotPolicyIn)
     forbidden_apps: list[ForbiddenAppRuleIn] | None = None
     allowed_apps: list[str] | None = None
@@ -74,7 +75,10 @@ class ContestUpdate(BaseModel):
     browser: BrowserPolicyIn | None = None
     heartbeat_interval_sec: int | None = Field(default=None, ge=5, le=300)
     window_scan_interval_sec: int | None = Field(default=None, ge=2, le=120)
+    consent_version: str | None = Field(default=None, min_length=1, max_length=32)
+    consent_text: str | None = None
     allow_precheck_bypass: bool | None = None
+    allow_unregistered_participants: bool | None = None
     screenshot: ScreenshotPolicyIn | None = None
     forbidden_apps: list[ForbiddenAppRuleIn] | None = None
     allowed_apps: list[str] | None = None

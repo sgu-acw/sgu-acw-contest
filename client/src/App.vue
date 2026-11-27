@@ -140,6 +140,7 @@ const qrSeconds = computed(() => workshopQr.value
 const isRunning = computed(() => Boolean(runtime.value?.active && runtime.value?.session))
 const inBrowserMode = computed(() => Boolean(isRunning.value && runtime.value?.in_browser))
 const isPolicyStandalone = computed(() => policy.value?.server_policy.mode === 'standalone')
+const isOpenRegistration = computed(() => Boolean(policy.value?.allow_unregistered_participants))
 const hasScheduledScreenshot = computed(() => !isPolicyStandalone.value && Boolean(policy.value?.screenshot?.enabled))
 const resumableForCurrentMode = computed(() => {
   if (!resumable.value) return null
@@ -1011,7 +1012,9 @@ onBeforeUnmount(() => {
           <span class="text-border">/</span>
           <span :class="currentStep === 2 ? 'font-medium text-foreground' : ''">2. 参赛须知</span>
           <span class="text-border">/</span>
-          <span :class="currentStep === 3 ? 'font-medium text-foreground' : ''">3. 队长登录</span>
+          <span :class="currentStep === 3 ? 'font-medium text-foreground' : ''">
+            {{ isOpenRegistration ? '3. 账号登录' : '3. 队长登录' }}
+          </span>
           <span class="text-border">/</span>
           <span :class="currentStep === 4 ? 'font-medium text-foreground' : ''">4. 环境检查</span>
         </div>
@@ -1230,7 +1233,11 @@ onBeforeUnmount(() => {
           <label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3.5 py-3 text-sm">
             <input v-model="consentChecked" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-input accent-primary" />
             <span class="text-xs leading-relaxed">
-              本人已阅读并知晓上述参赛须知，承诺以本队队长身份严格遵守赛事纪律。
+              {{
+                isOpenRegistration
+                  ? '本人已阅读并知晓上述参赛须知，承诺严格遵守赛事纪律。'
+                  : '本人已阅读并知晓上述参赛须知，承诺以本队队长身份严格遵守赛事纪律。'
+              }}
             </span>
           </label>
 
@@ -1258,13 +1265,21 @@ onBeforeUnmount(() => {
               返回参赛须知
             </button>
             <h1 class="text-xl font-semibold tracking-tight">
-              {{ useOfflineMode ? '填写参赛信息（离线应急模式）' : '队长身份验证' }}
+              {{
+                useOfflineMode
+                  ? '填写参赛信息（离线应急模式）'
+                  : isOpenRegistration
+                    ? '参赛身份验证'
+                    : '队长身份验证'
+              }}
             </h1>
             <p class="text-sm text-muted-foreground">
               {{
                 useOfflineMode
                   ? '无需连接监考服务器；比赛结束后请在「运行摘要」中导出参赛凭证并提交监考人员核验。'
-                  : '请由本队队长使用工作坊账号完成登录与设备绑定。'
+                  : isOpenRegistration
+                    ? '请使用工作坊账号完成登录与设备绑定；本场赛事已开放未录入人员直接参赛。'
+                    : '请由本队队长使用工作坊账号完成登录与设备绑定。'
               }}
             </p>
           </div>
@@ -1311,7 +1326,11 @@ onBeforeUnmount(() => {
               {{ busy && !qrLoginActive ? '正在等待浏览器完成授权…' : '使用浏览器登录工作坊' }}
             </button>
             <p class="text-center text-xs text-muted-foreground">
-              每支队伍仅需由队长在一台参赛设备登录，客户端不采集账号密码。
+              {{
+                isOpenRegistration
+                  ? '每位参赛者仅限在一台设备登录绑定，客户端不采集账号密码。'
+                  : '每支队伍仅需由队长在一台参赛设备登录，客户端不采集账号密码。'
+              }}
             </p>
           </div>
 

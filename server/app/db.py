@@ -80,6 +80,21 @@ def init_db() -> None:
                     "ADD COLUMN allow_precheck_bypass BOOLEAN NOT NULL DEFAULT 0"
                 )
             )
+        if contest_cols and "allow_unregistered_participants" not in contest_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contests "
+                    "ADD COLUMN allow_unregistered_participants BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
+        team_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(teams)")).all()}
+        if team_cols and "is_auto_registered" not in team_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE teams "
+                    "ADD COLUMN is_auto_registered BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
         sess_cols = {
             row[1] for row in conn.execute(text("PRAGMA table_info(contest_sessions)")).all()
         }

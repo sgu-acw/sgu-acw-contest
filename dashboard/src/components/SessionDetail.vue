@@ -17,9 +17,10 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Unlock,
   X,
 } from 'lucide-vue-next'
-import { ApiError, dashboardApi, formatDurationMs, type SessionDetailData } from '../api'
+import { ApiError, dashboardApi, formatDurationMs, formatRelativeTime, type SessionDetailData } from '../api'
 
 type DetailTab = 'windows' | 'timeline' | 'screenshots' | 'presence'
 type TimelineCategory = 'all' | 'violations' | 'navigation' | 'screenshots' | 'offline' | 'session'
@@ -31,7 +32,7 @@ const props = withDefaults(
   }>(),
   { initialTab: 'windows' },
 )
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'updated'): void }>()
 
 const activeTab = ref<DetailTab>(props.initialTab)
 const loading = ref(true)
@@ -39,14 +40,16 @@ const refreshing = ref(false)
 const error = ref('')
 const shotNotice = ref('')
 const requestingShot = ref(false)
+const releasingMachine = ref(false)
 const detail = ref<SessionDetailData | null>(null)
 
 // 前台窗口筛选
 const winSearch = ref('')
 const onlyViolationWindows = ref(false)
 
-// 时间线筛选与展开态
+// 时间线筛选、搜索与展开态
 const timelineFilter = ref<TimelineCategory>('all')
+const timelineSearch = ref('')
 const expandedSeqs = ref<Record<number, boolean>>({})
 
 // 截图灯箱/胶片条交互（懒加载，不堆图）
@@ -422,8 +425,17 @@ function presentEvent(ev: SessionDetailData['events'][number]): PresentedEvent {
 
 const presentedEvents = computed(() => (detail.value?.events ?? []).map(presentEvent))
 const filteredEvents = computed(() => {
-  if (timelineFilter.value === 'all') return presentedEvents.value
-  return presentedEvents.value.filter((e) => e.category === timelineFilter.value)
+  const q = timelineSearch.value.trim().toLowerCase()
+  return presentedEvents.value.filter((e) => {
+    if (timelineFilter.value !== 'all' && e.category !== timelineFilter.value) return false
+    if (!q) return true
+    return (
+      e.title.toLowerCase().includes(q) ||
+      e.subject.toLowerCase().includes(q) ||
+      e.subtext.toLowerCase().includes(q) ||
+      JSON.stringify(e.rawDetail).toLowerCase().includes(q)
+    )
+  })
 })
 
 const timelineCounts = computed(() => {
@@ -497,8 +509,27 @@ async function toggleSessionExemption() {
   try {
     await dashboardApi.setPrecheckExemption(props.sessionId, next)
     await load(true)
+    emit('updated')
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '更新豁免状态失败'
+  }
+}
+
+async function releaseSessionMachine() {
+  if (!detail.value || releasingMachine.value) return
+  const code = detail.value.session.team_code
+  if (!window.confirm(`确认解除队伍 ${code} 当前设备的绑定关系？\n\n解除后，该队队长可在备用设备登录并延续原参赛会话。`)) {
+    return
+  }
+  releasingMachine.value = true
+  try {
+    await dashboardApi.releaseMachine(props.sessionId)
+    await load(true)
+    emit('updated')
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '解除设备绑定失败'
+  } finally {
+    releasingMachine.value = false
   }
 }
 
@@ -571,6 +602,17 @@ onBeforeUnmount(() => {
             {{ detail.session.precheck_exempted ? '已豁免' : '豁免放行' }}
           </button>
           <button
+            v-if="detail"
+            type="button"
+            class="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+            :disabled="releasingMachine"
+            title="故障换机时解除原设备绑定"
+            @click="releaseSessionMachine"
+          >
+            <Unlock class="h-3.5 w-3.5" />
+            {{ detail.session.machine_released ? '已解绑' : '设备解绑' }}
+          </button>
+          <button
             type="button"
             class="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
             title="刷新"
@@ -598,6 +640,10 @@ onBeforeUnmount(() => {
           <span class="select-none">
             <span class="text-muted-foreground">服务端心跳</span>
             <strong class="ml-1.5 font-mono tabular-nums">{{ formatDurationMs(detail.session.server_presence_ms) }}</strong>
+          </span>
+          <span class="select-none">
+            <span class="text-muted-foreground">最近心跳</span>
+            <strong class="ml-1.5 font-mono tabular-nums">{{ formatRelativeTime(detail.session.last_heartbeat_at) }}</strong>
           </span>
           <span class="select-none">
             <span class="text-muted-foreground">可见窗口</span>
@@ -748,29 +794,40 @@ onBeforeUnmount(() => {
 
           <!-- ==================== TAB 2：重新设计的事件时间线 ==================== -->
           <div v-else-if="activeTab === 'timeline'" class="space-y-4">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <button
-                v-for="tab in [
-                  { key: 'all', label: '全部', count: timelineCounts.all },
-                  { key: 'violations', label: '窗口告警', count: timelineCounts.violations },
-                  { key: 'navigation', label: '跳转拦截', count: timelineCounts.navigation },
-                  { key: 'screenshots', label: '截图', count: timelineCounts.screenshots },
-                  { key: 'offline', label: '离线与豁免', count: timelineCounts.offline },
-                  { key: 'session', label: '会话与退出', count: timelineCounts.session },
-                ] as const"
-                :key="tab.key"
-                type="button"
-                class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors"
-                :class="
-                  timelineFilter === tab.key
-                    ? 'border-primary bg-primary text-primary-foreground font-medium'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                "
-                @click="timelineFilter = tab.key"
-              >
-                <span>{{ tab.label }}</span>
-                <span class="font-mono text-[10px] opacity-80">{{ tab.count }}</span>
-              </button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  v-for="tab in [
+                    { key: 'all', label: '全部', count: timelineCounts.all },
+                    { key: 'violations', label: '窗口告警', count: timelineCounts.violations },
+                    { key: 'navigation', label: '跳转拦截', count: timelineCounts.navigation },
+                    { key: 'screenshots', label: '截图', count: timelineCounts.screenshots },
+                    { key: 'offline', label: '离线与豁免', count: timelineCounts.offline },
+                    { key: 'session', label: '会话与退出', count: timelineCounts.session },
+                  ] as const"
+                  :key="tab.key"
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors"
+                  :class="
+                    timelineFilter === tab.key
+                      ? 'border-primary bg-primary text-primary-foreground font-medium'
+                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                  "
+                  @click="timelineFilter = tab.key"
+                >
+                  <span>{{ tab.label }}</span>
+                  <span class="font-mono text-[10px] opacity-80">{{ tab.count }}</span>
+                </button>
+              </div>
+              <div class="relative w-full sm:w-56">
+                <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  v-model="timelineSearch"
+                  type="search"
+                  placeholder="搜索事件内容或进程…"
+                  class="h-8 w-full rounded-md border border-input bg-background pl-8 pr-2.5 text-xs"
+                />
+              </div>
             </div>
 
             <div v-if="!filteredEvents.length" class="rounded-lg border border-border py-10 text-center text-xs text-muted-foreground">

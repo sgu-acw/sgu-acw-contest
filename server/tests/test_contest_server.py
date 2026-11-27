@@ -831,3 +831,150 @@ def test_api_base_url_rejects_nowcoder_host(client, proctor_headers):
     )
     assert bad_patch.status_code == 400
     assert "牛客比赛地址" in bad_patch.json()["detail"]
+
+
+def test_allow_unregistered_participants_auto_registers_and_keeps_registered_member_guard(
+    client, proctor_headers
+):
+    contest = _create_sample_contest(client, proctor_headers, slug="open-contest")
+    _import_sample_team(client, proctor_headers, slug="open-contest")
+    consent_at = datetime.now(UTC).isoformat()
+
+    # 默认关闭：未录入人员被拒绝
+    denied = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "open-contest",
+            "machine_id": "walkin-pc-1",
+            "platform": "win32",
+            "hostname": "WALKIN-01",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "25125099001",
+            "dev_display_name": "陈七",
+        },
+    )
+    assert denied.status_code == 403
+
+    # 开启「允许所有未录入人员参加」
+    patched = client.patch(
+        "/api/contests/open-contest",
+        headers=proctor_headers,
+        json={"allow_unregistered_participants": True},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["allow_unregistered_participants"] is True
+
+    policy = client.get("/api/contests/open-contest/policy").json()["policy"]
+    assert policy["allow_unregistered_participants"] is True
+
+    # 已录入队伍的非队长成员仍不能绕过单队单机自建临时队
+    member_try = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "open-contest",
+            "machine_id": "member-pc",
+            "platform": "win32",
+            "hostname": "MEM-01",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "24125023006",
+            "dev_display_name": "李四",
+        },
+    )
+    assert member_try.status_code == 403
+    assert "T01" in member_try.json()["detail"]
+
+    # 未录入人员可直接自动登记并绑定
+    walkin = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "open-contest",
+            "machine_id": "walkin-pc-1",
+            "platform": "win32",
+            "hostname": "WALKIN-01",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "25125099001",
+            "dev_display_name": "陈七",
+        },
+    )
+    assert walkin.status_code == 200, walkin.text
+    walkin_data = walkin.json()
+    assert walkin_data["resumed"] is False
+    assert walkin_data["team"]["team_code"] == "U-25125099001"
+    assert walkin_data["team"]["captain_name"] == "陈七"
+
+    # 同一未录入人员在第二台设备登录仍受单机限制
+    walkin_second_pc = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "open-contest",
+            "machine_id": "walkin-pc-2",
+            "platform": "darwin",
+            "hostname": "WALKIN-02",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": consent_at,
+            "dev_student_id": "25125099001",
+            "dev_display_name": "陈七",
+        },
+    )
+    assert walkin_second_pc.status_code == 409
+
+    # 实时监考总览中正确标出自动登记参赛者与批量抓拍
+    overview = client.get(
+        "/api/monitor/contests/open-contest/overview", headers=proctor_headers
+    ).json()
+    assert overview["contest"]["allow_unregistered_participants"] is True
+    auto_row = next(i for i in overview["items"] if i["team_code"] == "U-25125099001")
+    assert auto_row["is_auto_registered"] is True
+    assert auto_row["online_state"] == "online"
+
+    batch_shot = client.post(
+        "/api/monitor/contests/open-contest/request-screenshot-all", headers=proctor_headers
+    )
+    assert batch_shot.status_code == 200
+    assert batch_shot.json()["queued_count"] == 1
+
+
+def test_team_crud_and_contest_delete(client, proctor_headers):
+    _create_sample_contest(client, proctor_headers, slug="crud-demo")
+    created = client.post(
+        "/api/contests/crud-demo/teams",
+        headers=proctor_headers,
+        json={
+            "team_code": "T10",
+            "team_name": "测试十队",
+            "captain_student_id": "24125023010",
+            "captain_name": "周八",
+            "members": [
+                {"student_id": "24125023010", "display_name": "周八"},
+                {"student_id": "24125023011", "display_name": "吴九"},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    tid = created.json()["id"]
+
+    updated = client.patch(
+        f"/api/contests/crud-demo/teams/{tid}",
+        headers=proctor_headers,
+        json={
+            "team_code": "T10",
+            "team_name": "测试十队（改）",
+            "captain_student_id": "24125023010",
+            "captain_name": "周八",
+            "members": [{"student_id": "24125023010", "display_name": "周八"}],
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["team_name"] == "测试十队（改）"
+
+    deleted_team = client.delete(
+        f"/api/contests/crud-demo/teams/{tid}", headers=proctor_headers
+    )
+    assert deleted_team.status_code == 200
+
+    deleted_contest = client.delete("/api/contests/crud-demo", headers=proctor_headers)
+    assert deleted_contest.status_code == 200
+    assert client.get("/api/contests/crud-demo/policy").status_code == 404

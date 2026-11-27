@@ -1,4 +1,8 @@
-import type { ScreenshotPolicy, SignedPolicyEnvelope } from '@sgu-acw/contest-protocol/browser'
+import type {
+  ForbiddenAppRule,
+  ScreenshotPolicy,
+  SignedPolicyEnvelope,
+} from '@sgu-acw/contest-protocol/browser'
 
 const TOKEN_KEY = 'sgu_contest_proctor_token'
 
@@ -68,11 +72,19 @@ export interface ContestRecord {
   consent_version: string
   consent_text?: string
   screenshot?: ScreenshotPolicy
+  forbidden_apps?: ForbiddenAppRule[]
+  allowed_apps?: string[]
   allow_precheck_bypass?: boolean
+  allow_unregistered_participants?: boolean
   has_unlock_pin: boolean
   public_key_pem: string
   team_count: number
   session_count: number
+}
+
+export interface TeamMember {
+  student_id: string
+  display_name: string
 }
 
 export interface TeamRecord {
@@ -81,7 +93,17 @@ export interface TeamRecord {
   team_name: string
   captain_student_id: string
   captain_name: string
-  members: Array<{ student_id: string; display_name: string }>
+  members: TeamMember[]
+  is_auto_registered?: boolean
+  has_session?: boolean
+}
+
+export interface TeamPayload {
+  team_code: string
+  team_name: string
+  captain_student_id: string
+  captain_name: string
+  members?: TeamMember[]
 }
 
 export interface MonitorOverviewItem {
@@ -89,6 +111,7 @@ export interface MonitorOverviewItem {
   team_name: string
   captain_student_id: string
   captain_name: string
+  is_auto_registered?: boolean
   online_state: 'online' | 'stale' | 'exited' | 'unbound'
   session: {
     session_id: string
@@ -126,9 +149,15 @@ export interface MonitorOverview {
   contest: {
     slug: string
     title: string
+    start_at?: string | null
+    end_at?: string | null
     mode: string
     fallback: string
     heartbeat_interval_sec: number
+    allow_precheck_bypass?: boolean
+    allow_unregistered_participants?: boolean
+    screenshot?: ScreenshotPolicy
+    has_contest_password?: boolean
   }
   summary: {
     total_teams: number
@@ -249,6 +278,28 @@ export interface StoredReportRow {
   uploaded_at: string
 }
 
+export interface StoredReportDetail extends StoredReportRow {
+  report: {
+    exported_at?: string
+    session?: Record<string, unknown>
+    entries?: Array<{
+      seq: number
+      entry_hash: string
+      payload?: {
+        event_type?: string
+        occurred_at?: string
+        mono_ms?: number
+        detail?: Record<string, unknown>
+      }
+    }>
+    screenshots?: Array<{
+      screenshot_id: string
+      captured_at: string
+      sha256: string
+    }>
+  }
+}
+
 export const dashboardApi = {
   oauthConfig: () =>
     req<{
@@ -284,11 +335,34 @@ export const dashboardApi = {
       body: JSON.stringify(payload),
     }),
 
+  deleteContest: (slug: string) =>
+    req<{ ok: boolean; slug: string }>(`/api/contests/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
+
   signedPolicy: (slug: string) =>
     req<SignedPolicyEnvelope>(`/api/contests/${encodeURIComponent(slug)}/policy`),
 
   listTeams: (slug: string) =>
     req<TeamRecord[]>(`/api/contests/${encodeURIComponent(slug)}/teams`),
+
+  createTeam: (slug: string, team: TeamPayload) =>
+    req<TeamRecord>(`/api/contests/${encodeURIComponent(slug)}/teams`, {
+      method: 'POST',
+      body: JSON.stringify(team),
+    }),
+
+  updateTeam: (slug: string, teamId: number, team: TeamPayload) =>
+    req<TeamRecord>(`/api/contests/${encodeURIComponent(slug)}/teams/${teamId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(team),
+    }),
+
+  deleteTeam: (slug: string, teamId: number, force = false) =>
+    req<{ ok: boolean; team_id: number }>(
+      `/api/contests/${encodeURIComponent(slug)}/teams/${teamId}${force ? '?force=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   importTeams: (slug: string, teams: Array<Record<string, unknown>>) =>
     req<{ created: number; updated: number; total: number }>(
@@ -313,6 +387,12 @@ export const dashboardApi = {
       { method: 'POST' },
     ),
 
+  requestScreenshotAll: (slug: string) =>
+    req<{ ok: boolean; queued_count: number; session_ids: string[] }>(
+      `/api/monitor/contests/${encodeURIComponent(slug)}/request-screenshot-all`,
+      { method: 'POST' },
+    ),
+
   setPrecheckExemption: (sessionId: string, exempted: boolean) =>
     req<{ ok: boolean; session_id: string; precheck_exempted: boolean }>(
       `/api/monitor/sessions/${encodeURIComponent(sessionId)}/precheck-exemption`,
@@ -327,6 +407,9 @@ export const dashboardApi = {
 
   listReports: (slug: string) =>
     req<StoredReportRow[]>(`/api/monitor/contests/${encodeURIComponent(slug)}/reports`),
+
+  getStoredReport: (reportId: number) =>
+    req<StoredReportDetail>(`/api/monitor/reports/${reportId}`),
 
   async fetchScreenshotBlobUrl(screenshotId: string): Promise<string> {
     const resp = await fetch(`/api/monitor/screenshots/${encodeURIComponent(screenshotId)}`, {
@@ -346,4 +429,23 @@ export function formatDurationMs(ms: number): string {
   if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`
   if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`
   return `${s}s`
+}
+
+export function formatCountdownMs(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000))
+  const h = Math.floor(totalSec / 3600)
+  const m = Math.floor((totalSec % 3600) / 60)
+  const s = totalSec % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+export function formatRelativeTime(iso: string | null | undefined, nowMs = Date.now()): string {
+  if (!iso) return '—'
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return iso
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000))
+  if (diffSec < 5) return '刚刚'
+  if (diffSec < 60) return `${diffSec} 秒前`
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`
+  return `${Math.floor(diffSec / 3600)} 小时前`
 }
