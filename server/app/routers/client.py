@@ -10,7 +10,7 @@ import json
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -47,6 +47,7 @@ from ..schemas import (
     ReportUploadRequest,
     ScreenshotUploadJsonRequest,
 )
+from ..version import is_client_version_satisfied, normalize_semver
 from .contests import build_signed_policy
 
 router = APIRouter(prefix="/api/client", tags=["client"])
@@ -61,6 +62,7 @@ def _safe_segment(raw: str) -> str:
 @router.post("/sessions/bind")
 def bind_client_session(
     payload: ClientBindRequest,
+    x_contest_client_version: str | None = Header(default=None),
     db: Session = Depends(get_session),
 ) -> dict:
     """绑定或恢复参赛机监控会话。
@@ -69,6 +71,7 @@ def bind_client_session(
     1. 仅限队伍队长本人登录（校内身份经工作坊 OAuth 2.0 + PKCE 核验）。
     2. 单队单机：同一队伍同一时间只允许一台设备（machine_id）绑定；第二台设备返回 409。
     3. 允许退出或断线重登：同一队长在同一设备（或监考释放设备后）重登自动复用原 ``session_id``。
+    4. 客户端版本校验：若赛事配置了 ``min_client_version``，版本过低或未上报版本将返回 426。
     """
     contest = db.exec(select(Contest).where(Contest.slug == payload.contest_slug)).first()
     if contest is None:
@@ -76,6 +79,23 @@ def bind_client_session(
     assert contest.id is not None
     if utcnow() >= as_utc(contest.end_at):
         raise HTTPException(status_code=409, detail="比赛已结束")
+
+    raw_version = (payload.client_version or x_contest_client_version or "").strip()
+    reported_version = normalize_semver(raw_version) or ""
+    if contest.min_client_version and not is_client_version_satisfied(
+        raw_version, contest.min_client_version
+    ):
+        if reported_version:
+            detail = (
+                f"当前客户端版本过低（当前 v{reported_version}，"
+                f"本场赛事要求不低于 v{contest.min_client_version}），请更新客户端后重新登录。"
+            )
+        else:
+            detail = (
+                f"当前客户端版本过低，本场赛事要求客户端版本不低于 v{contest.min_client_version}，"
+                "请下载最新版客户端后重新登录。"
+            )
+        raise HTTPException(status_code=426, detail=detail)
 
     settings = get_settings()
     if payload.oauth_code:
@@ -191,6 +211,8 @@ def bind_client_session(
         existing.machine_released = False
         existing.platform = payload.platform
         existing.hostname = payload.hostname
+        if reported_version:
+            existing.client_version = reported_version
         existing.status = "active"
         existing.ended_at = None
         existing.consent_version = payload.consent_version
@@ -232,6 +254,7 @@ def bind_client_session(
         machine_id=payload.machine_id,
         platform=payload.platform,
         hostname=payload.hostname,
+        client_version=reported_version,
         mode=contest.mode,
         status="active",
         consent_version=payload.consent_version,
@@ -367,6 +390,10 @@ def client_heartbeat(
     session.visible_windows_json = json.dumps(clean_windows, ensure_ascii=False)
     if payload.current_url is not None:
         session.current_url = payload.current_url[:512]
+    if payload.client_version:
+        hb_ver = normalize_semver(payload.client_version)
+        if hb_ver:
+            session.client_version = hb_ver
     if payload.chain_seq >= session.chain_seq:
         session.chain_seq = payload.chain_seq
         session.chain_head_hash = payload.chain_head_hash
@@ -618,7 +645,20 @@ def evaluate_and_optionally_store_report(
         and e["payload"].get("event_type") == "WINDOW_VIOLATION_ENTER"
     ]
     sess_meta = report.get("session") if isinstance(report.get("session"), dict) else {}
-    valid = policy_valid and chain_result["valid"]
+    required_min = (
+        (contest.min_client_version or "").strip() if contest is not None else ""
+    ) or str(policy.get("min_client_version") or "").strip()
+    report_client_ver = str(sess_meta.get("client_version") or "").strip()
+    version_valid = True
+    if required_min and not is_client_version_satisfied(report_client_ver, required_min):
+        version_valid = False
+        req_norm = normalize_semver(required_min) or required_min
+        cur_norm = normalize_semver(report_client_ver) or report_client_ver
+        if cur_norm:
+            errors.append(f"客户端版本过低（报告版本 v{cur_norm}，本场要求 ≥ v{req_norm}）")
+        else:
+            errors.append(f"离线报告缺少客户端版本号（本场要求 ≥ v{req_norm}）")
+    valid = policy_valid and chain_result["valid"] and version_valid
 
     record_id: int | None = None
     if persist:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ChevronDown, Eye, EyeOff } from 'lucide-vue-next'
-import { screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
+import { normalizeSemver, screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
 import { ApiError, dashboardApi, type ContestRecord } from '../api'
 import ToggleSwitch from './ToggleSwitch.vue'
 
@@ -32,6 +32,8 @@ const original = {
   window_scan_interval_sec: contest?.window_scan_interval_sec ?? 5,
   allow_precheck_bypass: contest?.allow_precheck_bypass ?? false,
   allow_unregistered_participants: contest?.allow_unregistered_participants ?? false,
+  min_client_version: contest?.min_client_version ?? '',
+  client_download_url: contest?.client_download_url ?? '',
 }
 const form = reactive({ ...original })
 const originalScreenshot = {
@@ -129,6 +131,26 @@ async function save() {
     return
   }
 
+  const minVersionRaw = form.min_client_version.trim()
+  const normalizedMinVersion = minVersionRaw ? normalizeSemver(minVersionRaw) : ''
+  if (minVersionRaw && !normalizedMinVersion) {
+    error.value = '最低客户端版本格式无效，请填写如 0.2.5 的语义化版本号'
+    return
+  }
+  const downloadUrlRaw = form.client_download_url.trim()
+  if (downloadUrlRaw) {
+    try {
+      const dlUrl = new URL(downloadUrlRaw)
+      if (dlUrl.protocol !== 'http:' && dlUrl.protocol !== 'https:') {
+        error.value = '客户端下载地址仅支持 http:// 或 https:// 链接'
+        return
+      }
+    } catch {
+      error.value = '请填写有效的客户端下载地址'
+      return
+    }
+  }
+
   error.value = ''
   saving.value = true
   emit('busy', true)
@@ -136,6 +158,12 @@ async function save() {
     const payload: Record<string, unknown> = Object.fromEntries(
       contest ? changed.value : Object.entries(form),
     )
+    if ('min_client_version' in payload) {
+      payload.min_client_version = normalizedMinVersion ?? ''
+    }
+    if ('client_download_url' in payload) {
+      payload.client_download_url = downloadUrlRaw
+    }
     for (const field of ['start_at', 'end_at'] as const) {
       if (field in payload) payload[field] = new Date(form[field]).toISOString()
     }
@@ -308,6 +336,31 @@ async function save() {
               <Eye v-else class="h-3.5 w-3.5" />
             </button>
           </div>
+        </label>
+      </div>
+
+      <div class="grid gap-3.5 pt-1 sm:grid-cols-2">
+        <label class="space-y-1.5 text-xs">
+          <span class="font-medium text-foreground">最低客户端版本（选填）</span>
+          <input
+            v-model="form.min_client_version"
+            class="contest-input font-mono text-xs"
+            maxlength="32"
+            placeholder="例如 0.2.5（留空不限制）"
+          />
+          <span class="block text-[11px] text-muted-foreground">低于此版本或未上报版本号的客户端将被拒绝接入。</span>
+        </label>
+
+        <label class="space-y-1.5 text-xs">
+          <span class="font-medium text-foreground">客户端下载地址（选填）</span>
+          <input
+            v-model="form.client_download_url"
+            class="contest-input font-mono text-xs"
+            type="url"
+            maxlength="512"
+            placeholder="https://github.com/sgu-acw/sgu-acw-contest/releases/latest"
+          />
+          <span class="block text-[11px] text-muted-foreground">版本过低提示卡片中提供的一键下载链接。</span>
         </label>
       </div>
     </fieldset>

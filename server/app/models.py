@@ -236,6 +236,8 @@ class Contest(SQLModel, table=True):
     consent_text: str = Field(default=DEFAULT_CONSENT_TEXT)
     allow_precheck_bypass: bool = Field(default=False)
     allow_unregistered_participants: bool = Field(default=False)
+    min_client_version: str = Field(default="", max_length=32)
+    client_download_url: str = Field(default="", max_length=512)
 
     screenshot_config_json: str = Field(
         default='{"enabled":false,"interval_sec":180,"jitter_sec":30,"max_width":1280,"quality":60}'
@@ -299,6 +301,7 @@ class ContestSession(SQLModel, table=True):
     precheck_exempted: bool = Field(default=False)
     platform: str = Field(default="unknown", max_length=32)
     hostname: str = Field(default="", max_length=128)
+    client_version: str = Field(default="", max_length=32)
     mode: str = Field(default="assisted", max_length=16)
     status: str = Field(default="active", max_length=24)  # active | exited
 

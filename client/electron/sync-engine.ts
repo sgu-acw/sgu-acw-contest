@@ -56,6 +56,7 @@ export class ContestSyncEngine {
     private readonly storageDir: string,
     private readonly auditStore: LocalAuditStore,
     private readonly presence: MonotonicPresenceTracker,
+    private readonly clientVersion = '',
   ) {}
 
   switchToStandalone() {
@@ -87,6 +88,7 @@ export class ContestSyncEngine {
     return {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${this.sessionToken}`,
+      ...(this.clientVersion ? { 'X-Contest-Client-Version': this.clientVersion } : {}),
     }
   }
 
@@ -122,6 +124,7 @@ export class ContestSyncEngine {
           })),
           active_violations: params.activeViolations,
           current_url: params.currentUrl,
+          client_version: this.clientVersion || undefined,
           chain_head_hash: this.auditStore.getHeadHash(),
           chain_seq: this.auditStore.getHeadSeq(),
         }),

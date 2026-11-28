@@ -57,6 +57,8 @@ class ContestCreate(BaseModel):
     consent_text: str | None = None
     allow_precheck_bypass: bool = False
     allow_unregistered_participants: bool = False
+    min_client_version: str = Field(default="", max_length=32)
+    client_download_url: str = Field(default="", max_length=512)
     screenshot: ScreenshotPolicyIn = Field(default_factory=ScreenshotPolicyIn)
     forbidden_apps: list[ForbiddenAppRuleIn] | None = None
     allowed_apps: list[str] | None = None
@@ -79,6 +81,8 @@ class ContestUpdate(BaseModel):
     consent_text: str | None = None
     allow_precheck_bypass: bool | None = None
     allow_unregistered_participants: bool | None = None
+    min_client_version: str | None = Field(default=None, max_length=32)
+    client_download_url: str | None = Field(default=None, max_length=512)
     screenshot: ScreenshotPolicyIn | None = None
     forbidden_apps: list[ForbiddenAppRuleIn] | None = None
     allowed_apps: list[str] | None = None
@@ -118,6 +122,7 @@ class ClientBindRequest(BaseModel):
     machine_id: str = Field(min_length=4, max_length=128)
     platform: str = Field(default="unknown", max_length=32)
     hostname: str = Field(default="", max_length=128)
+    client_version: str = Field(default="", max_length=32)
     resume_session_id: str | None = Field(default=None, max_length=64)
     consent_version: str = Field(min_length=1, max_length=32)
     consent_accepted_at: datetime
@@ -141,6 +146,7 @@ class HeartbeatRequest(BaseModel):
     visible_windows: list[dict[str, Any]] = Field(default_factory=list)
     active_violations: list[dict[str, Any]] = Field(default_factory=list)
     current_url: str = Field(default="", max_length=512)
+    client_version: str | None = Field(default=None, max_length=32)
     chain_head_hash: str = Field(min_length=64, max_length=64)
     chain_seq: int = Field(ge=0)
 

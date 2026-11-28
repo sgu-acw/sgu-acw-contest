@@ -4,8 +4,11 @@ import {
   GENESIS_HASH,
   appendAuditEntry,
   canonicalJson,
+  compareSemver,
   generateEd25519KeyPair,
   hashUnlockPin,
+  isClientVersionSatisfied,
+  normalizeSemver,
   reportFilename,
   screenshotDelayRange,
   signPolicyBundle,
@@ -65,6 +68,21 @@ test('screenshot delay range uses the configured interval and effective jitter',
   assert.deepEqual(screenshotDelayRange({ interval_sec: 180, jitter_sec: 30 }), { min: 150, max: 210 })
   assert.deepEqual(screenshotDelayRange({ interval_sec: 90, jitter_sec: 0 }), { min: 90, max: 90 })
   assert.deepEqual(screenshotDelayRange({ interval_sec: 15, jitter_sec: 300 }), { min: 10, max: 22 })
+})
+
+test('semver normalization and minimum client version satisfaction', () => {
+  assert.equal(normalizeSemver('v0.2.5'), '0.2.5')
+  assert.equal(normalizeSemver('0.2.10'), '0.2.10')
+  assert.equal(normalizeSemver('invalid'), null)
+  assert.equal(compareSemver('0.2.10', '0.2.5'), 1)
+  assert.equal(compareSemver('0.2.4', '0.2.5'), -1)
+  assert.equal(compareSemver('v0.2.5', '0.2.5'), 0)
+
+  assert.equal(isClientVersionSatisfied('', ''), true)
+  assert.equal(isClientVersionSatisfied(undefined, '0.2.5'), false)
+  assert.equal(isClientVersionSatisfied('0.2.4', '0.2.5'), false)
+  assert.equal(isClientVersionSatisfied('0.2.5', '0.2.5'), true)
+  assert.equal(isClientVersionSatisfied('0.2.10', '0.2.5'), true)
 })
 
 test('Ed25519 policy signing detects tampering and untrusted public keys', () => {

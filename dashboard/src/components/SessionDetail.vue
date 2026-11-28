@@ -568,7 +568,7 @@ onBeforeUnmount(() => {
               {{ detail.session.display_name }}（<span class="font-mono">{{ detail.session.student_id }}</span>）
             </span>
             <span v-if="detail" class="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              {{ detail.session.platform }} · {{ detail.session.hostname || detail.session.machine_id.slice(0, 8) }}
+              {{ detail.session.platform }} · {{ detail.session.hostname || detail.session.machine_id.slice(0, 8) }}<template v-if="detail.session.client_version"> · v{{ detail.session.client_version }}</template>
             </span>
           </div>
           <p class="mt-0.5 font-mono text-[11px] text-muted-foreground">

@@ -26,6 +26,8 @@ import {
 } from 'electron'
 import {
   GENESIS_HASH,
+  isClientVersionSatisfied,
+  normalizeSemver,
   verifyPolicyEnvelope,
   verifyUnlockPin,
   type SignedPolicyEnvelope,
@@ -152,6 +154,11 @@ function getOrCreateMachineId(): string {
   return generated
 }
 
+function getClientVersion(): string {
+  const raw = app.getVersion()
+  return normalizeSemver(raw) || raw
+}
+
 function getScreenPermissionStatus(): string {
   if (process.platform === 'darwin') {
     try {
@@ -204,6 +211,7 @@ function buildRuntimeSnapshot() {
       in_browser: false,
       offline_locked: false,
       offline_since: null,
+      client_version: getClientVersion(),
       loaded_policy: loadedEnvelope?.policy ?? null,
       session: null,
       can_copy_contest_password: false,
@@ -232,6 +240,7 @@ function buildRuntimeSnapshot() {
     in_browser: inBrowserMode,
     offline_locked: offlineLocked,
     offline_since: offlineSince,
+    client_version: getClientVersion(),
     loaded_policy: loadedEnvelope?.policy ?? st.signed_policy.policy,
     session: st.session,
     can_copy_contest_password: sessionActive && Boolean(st.session_token),
@@ -404,6 +413,7 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
     storageRoot(),
     store,
     presenceTracker,
+    getClientVersion(),
   )
 
   store.append(resumed ? 'SESSION_RESUMED' : 'SESSION_STARTED', presenceTracker.nowMonoMs(), {
@@ -539,6 +549,8 @@ function registerIpcHandlers() {
           end_at: string
           mode: 'assisted' | 'standalone'
           phase: 'running' | 'upcoming' | 'ended'
+          min_client_version?: string
+          client_download_url?: string
         }>
       >(resp, '无法获取赛事列表，请检查服务地址或网络连接')
     } finally {
@@ -561,8 +573,20 @@ function registerIpcHandlers() {
     if (Date.parse(envelope.policy.end_at) <= Date.now()) {
       throw new Error('该赛事已结束')
     }
+    const minVersion = (envelope.policy.min_client_version || '').trim()
+    const currentVersion = getClientVersion()
+    if (minVersion && !isClientVersionSatisfied(currentVersion, minVersion)) {
+      return {
+        valid: true,
+        version_blocked: true,
+        current_version: currentVersion,
+        min_client_version: normalizeSemver(minVersion) || minVersion,
+        client_download_url: envelope.policy.client_download_url || '',
+        contest_title: envelope.policy.title,
+      }
+    }
     loadedEnvelope = envelope
-    return { valid: true, envelope }
+    return { valid: true, version_blocked: false, envelope }
   })
 
   ipcMain.handle('policy:import-file', async () => {
@@ -585,8 +609,21 @@ function registerIpcHandlers() {
     if (!check.valid) {
       throw new Error('离线赛事配置文件校验未通过，请确认使用组委会发放的原始文件')
     }
+    const minVersion = (envelope.policy.min_client_version || '').trim()
+    const currentVersion = getClientVersion()
+    if (minVersion && !isClientVersionSatisfied(currentVersion, minVersion)) {
+      return {
+        canceled: false,
+        valid: true,
+        version_blocked: true,
+        current_version: currentVersion,
+        min_client_version: normalizeSemver(minVersion) || minVersion,
+        client_download_url: envelope.policy.client_download_url || '',
+        contest_title: envelope.policy.title,
+      }
+    }
     loadedEnvelope = envelope
-    return { canceled: false, valid: true, envelope }
+    return { canceled: false, valid: true, version_blocked: false, envelope }
   })
 
   ipcMain.handle('session:check-resumable', (_e, args: { contestId: string }) => {
@@ -679,14 +716,19 @@ function registerIpcHandlers() {
         oauthClientId = cfg.client_oauth_client_id
       }
 
+      const clientVersion = getClientVersion()
       const bindResp = await fetch(`${apiBase}/api/client/sessions/bind`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Contest-Client-Version': clientVersion,
+        },
         body: JSON.stringify({
           contest_slug: policy.contest_id,
           machine_id: machineId,
           platform: process.platform,
           hostname: hostname(),
+          client_version: clientVersion,
           resume_session_id: resumeId || null,
           consent_version: policy.consent_version,
           consent_accepted_at: args.consentAcceptedAt,
@@ -751,6 +793,7 @@ function registerIpcHandlers() {
               machine_id: machineId,
               platform: process.platform,
               hostname: hostname(),
+              client_version: clientVersion,
               started_at: new Date().toISOString(),
               ended_at: null,
               consent_version: policy.consent_version,
@@ -836,6 +879,7 @@ function registerIpcHandlers() {
                 machine_id: machineId,
                 platform: process.platform,
                 hostname: hostname(),
+                client_version: getClientVersion(),
                 started_at: new Date().toISOString(),
                 ended_at: null,
                 consent_version: policy.consent_version,
@@ -932,6 +976,20 @@ function registerIpcHandlers() {
         'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
       )
     }
+    return { ok: true }
+  })
+
+  ipcMain.handle('system:open-external-url', async (_e, args: { url: string }) => {
+    let parsed: URL
+    try {
+      parsed = new URL(args.url.trim())
+    } catch {
+      throw new Error('下载链接格式无效')
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('仅支持打开 HTTP 或 HTTPS 链接')
+    }
+    await shell.openExternal(parsed.toString())
     return { ok: true }
   })
 

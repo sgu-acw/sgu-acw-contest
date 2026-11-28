@@ -13,7 +13,7 @@ import {
   Unlock,
   X,
 } from 'lucide-vue-next'
-import { screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
+import { isClientVersionSatisfied, screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
 import {
   ApiError,
   dashboardApi,
@@ -78,6 +78,9 @@ const contestMetaLine = computed(() => {
   } else {
     parts.push('手动抓拍')
   }
+  if (c.min_client_version) {
+    parts.push(`客户端 ≥ v${c.min_client_version}`)
+  }
   return parts.join(' · ')
 })
 
@@ -85,6 +88,12 @@ const hasAutoRegistered = computed(() =>
   Boolean(overview.value?.contest.allow_unregistered_participants) ||
   (overview.value?.items ?? []).some((i) => i.is_auto_registered),
 )
+
+function isSessionVersionOutdated(item: MonitorOverviewItem): boolean {
+  const minVer = overview.value?.contest.min_client_version?.trim()
+  if (!minVer || !item.session) return false
+  return !isClientVersionSatisfied(item.session.client_version, minVer)
+}
 
 function hasViolation(item: MonitorOverviewItem): boolean {
   const s = item.session
@@ -101,6 +110,7 @@ function riskScore(item: MonitorOverviewItem): number {
   if (s.detector_status === 'ERROR') score += 300
   if (s.violation_count > 0) score += 120 + Math.min(80, s.violation_count * 5)
   if (item.online_state === 'stale') score += 90
+  if (isSessionVersionOutdated(item)) score += 70
   if (s.detector_status === 'UNSUPPORTED') score += 60
   if (Math.abs(s.presence_drift_ms) >= 120_000) score += 50
   if (item.online_state === 'exited') score += 40
@@ -131,6 +141,7 @@ const filteredItems = computed(() => {
       item.captain_student_id,
       item.session?.hostname,
       item.session?.platform,
+      item.session?.client_version,
       ...(item.session?.visible_process_names ?? []),
     ]
       .filter(Boolean)
@@ -534,7 +545,14 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <p v-if="item.session" class="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                  {{ item.session.platform }} · {{ item.session.hostname || item.session.machine_id.slice(0, 8) }}
+                  {{ item.session.platform }} · {{ item.session.hostname || item.session.machine_id.slice(0, 8) }}<template v-if="item.session.client_version"> · v{{ item.session.client_version }}</template>
+                  <span
+                    v-if="isSessionVersionOutdated(item)"
+                    class="select-none ml-1 font-sans text-amber-600 dark:text-amber-400"
+                    :title="`当前版本低于本场要求的 v${overview?.contest.min_client_version}`"
+                  >
+                    版本过低
+                  </span>
                 </p>
               </td>
 

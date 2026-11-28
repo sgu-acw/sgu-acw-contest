@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Clipboard,
   Download,
+  ExternalLink,
   FileText,
   FileUp,
   Globe,
@@ -32,7 +33,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-vue-next'
-import type { PolicyBundle } from '@sgu-acw/contest-protocol/browser'
+import { isClientVersionSatisfied, type PolicyBundle } from '@sgu-acw/contest-protocol/browser'
 import type {
   ClientRuntimeSnapshot,
   PrecheckResult,
@@ -85,6 +86,12 @@ const manualSlug = ref('')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const versionBlock = ref<{
+  contestTitle: string
+  currentVersion: string
+  minVersion: string
+  downloadUrl: string
+} | null>(null)
 
 const policy = ref<PolicyBundle | null>(null)
 const contestTime = computed(() => {
@@ -320,6 +327,7 @@ async function refreshContestList() {
   loadingContests.value = true
   offlineBanner.value = false
   error.value = ''
+  versionBlock.value = null
   const base = apiBaseUrl.value.trim().replace(/\/+$/, '')
   localStorage.setItem('contest_api_base', base)
   try {
@@ -351,6 +359,21 @@ async function afterPolicyLoaded(loaded: PolicyBundle) {
   }
 }
 
+function isContestVersionTooOld(item: PublicContestSummary): boolean {
+  const minVer = item.min_client_version?.trim()
+  if (!minVer) return false
+  return !isClientVersionSatisfied(runtime.value?.client_version, minVer)
+}
+
+async function openDownloadUrl(url: string) {
+  if (!bridge || !url) return
+  try {
+    await bridge.openExternalUrl(url)
+  } catch (err) {
+    error.value = formatError(err, '无法打开下载链接，请联系现场监考人员')
+  }
+}
+
 async function enterContest(slug?: string) {
   if (!bridge || busy.value) return
   const targetSlug = (slug ?? selectedSlug.value).trim()
@@ -360,9 +383,21 @@ async function enterContest(slug?: string) {
   }
   busy.value = true
   error.value = ''
+  versionBlock.value = null
   try {
     const res = await bridge.fetchPolicyOnline(apiBaseUrl.value, targetSlug)
-    await afterPolicyLoaded(res.envelope.policy)
+    if (res.version_blocked) {
+      versionBlock.value = {
+        contestTitle: res.contest_title || targetSlug,
+        currentVersion: res.current_version || runtime.value?.client_version || '',
+        minVersion: res.min_client_version || '',
+        downloadUrl: res.client_download_url || '',
+      }
+      return
+    }
+    if (res.envelope) {
+      await afterPolicyLoaded(res.envelope.policy)
+    }
   } catch (err) {
     error.value = formatError(err, '无法加载赛事配置，请检查网络连接或联系现场监考人员')
   } finally {
@@ -374,8 +409,18 @@ async function importOfflineContest() {
   if (!bridge) return
   busy.value = true
   error.value = ''
+  versionBlock.value = null
   try {
     const res = await bridge.importPolicyFile()
+    if (res.version_blocked) {
+      versionBlock.value = {
+        contestTitle: res.contest_title || '离线赛事',
+        currentVersion: res.current_version || runtime.value?.client_version || '',
+        minVersion: res.min_client_version || '',
+        downloadUrl: res.client_download_url || '',
+      }
+      return
+    }
     if (!res.canceled && res.envelope) {
       await afterPolicyLoaded(res.envelope.policy)
     }
@@ -990,6 +1035,9 @@ onBeforeUnmount(() => {
           <span>算法竞赛工作坊</span>
           <span class="text-muted-foreground/50">/</span>
           <span class="font-normal text-muted-foreground">竞赛客户端</span>
+          <span v-if="runtime?.client_version" class="font-mono text-[11px] font-normal text-muted-foreground/80">
+            v{{ runtime.client_version }}
+          </span>
         </div>
 
         <div class="titlebar-no-drag flex items-center gap-2">
@@ -1017,6 +1065,33 @@ onBeforeUnmount(() => {
           </span>
           <span class="text-border">/</span>
           <span :class="currentStep === 4 ? 'font-medium text-foreground' : ''">4. 环境检查</span>
+        </div>
+
+        <div
+          v-if="versionBlock"
+          class="mb-4 space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+          role="alert"
+        >
+          <div class="flex items-start gap-2">
+            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+            <div class="space-y-1">
+              <p class="font-semibold">当前客户端版本过低，暂无法参加「{{ versionBlock.contestTitle }}」</p>
+              <p class="text-amber-800/90 dark:text-amber-200/85">
+                当前版本：<span class="font-mono">v{{ versionBlock.currentVersion || '未知' }}</span>
+                · 本场要求：<span class="font-mono">v{{ versionBlock.minVersion }}</span> 及以上。请下载并安装最新版客户端后重试。
+              </p>
+            </div>
+          </div>
+          <div v-if="versionBlock.downloadUrl" class="flex flex-wrap items-center gap-2 pl-6">
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
+              @click="openDownloadUrl(versionBlock.downloadUrl)"
+            >
+              <ExternalLink class="h-3.5 w-3.5" />
+              前往下载最新版
+            </button>
+          </div>
         </div>
 
         <div
@@ -1072,6 +1147,9 @@ onBeforeUnmount(() => {
                 </div>
                 <p class="mt-1 pl-4 text-xs text-muted-foreground">
                   {{ phaseLabel(item.phase).text }} · {{ fmtRange(item.start_at, item.end_at) }}
+                  <span v-if="isContestVersionTooOld(item)" class="ml-1.5 text-amber-700 dark:text-amber-400">
+                    · 需客户端 v{{ item.min_client_version }}+
+                  </span>
                 </p>
               </div>
               <span

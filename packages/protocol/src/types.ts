@@ -65,6 +65,10 @@ export interface PolicyBundle {
   allow_precheck_bypass?: boolean
   /** 是否允许未提前录入名单的工作坊用户直接登录参赛。 */
   allow_unregistered_participants?: boolean
+  /** 最低允许参赛的客户端版本号（如 0.2.5），空字符串表示不限制。 */
+  min_client_version?: string
+  /** 版本过低时提示选手下载最新版客户端的地址（选填）。 */
+  client_download_url?: string
   browser?: BrowserPolicy
   screenshot: ScreenshotPolicy
   server_policy: ServerPolicyConfig
@@ -167,6 +171,7 @@ export interface ReportSessionMeta {
   machine_id: string
   platform: string
   hostname: string
+  client_version?: string
   started_at: string
   ended_at: string | null
   consent_version: string

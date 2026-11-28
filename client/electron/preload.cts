@@ -11,6 +11,7 @@ const api = {
     ipcRenderer.invoke('session:check-resumable', { contestId }),
   runPrecheck: () => ipcRenderer.invoke('precheck:run'),
   openScreenSettings: () => ipcRenderer.invoke('system:open-screen-settings'),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('system:open-external-url', { url }),
   bindAssistedOAuth: (payload: {
     consentAcceptedAt: string
     loginMethod?: 'qr'

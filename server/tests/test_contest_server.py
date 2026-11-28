@@ -978,3 +978,143 @@ def test_team_crud_and_contest_delete(client, proctor_headers):
     deleted_contest = client.delete("/api/contests/crud-demo", headers=proctor_headers)
     assert deleted_contest.status_code == 200
     assert client.get("/api/contests/crud-demo/policy").status_code == 404
+
+
+def test_min_client_version_enforcement_and_reporting(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers, slug="ver-check")
+    _import_sample_team(client, proctor_headers, slug="ver-check")
+    consent_at = datetime.now(UTC).isoformat()
+
+    # 非法版本号格式与非法下载链接应被拒绝
+    bad_ver = client.patch(
+        "/api/contests/ver-check",
+        headers=proctor_headers,
+        json={"min_client_version": "abc"},
+    )
+    assert bad_ver.status_code == 400
+    bad_url = client.patch(
+        "/api/contests/ver-check",
+        headers=proctor_headers,
+        json={"client_download_url": "javascript:alert(1)"},
+    )
+    assert bad_url.status_code == 400
+
+    # 设置最低版本 0.2.5（支持带 v 前缀自动规范化）
+    patched = client.patch(
+        "/api/contests/ver-check",
+        headers=proctor_headers,
+        json={
+            "min_client_version": "v0.2.5",
+            "client_download_url": "https://github.com/sgu-acw/sgu-acw-contest/releases/latest",
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.json()["min_client_version"] == "0.2.5"
+
+    pub = client.get("/api/contests/public").json()
+    pub_row = next(c for c in pub if c["slug"] == "ver-check")
+    assert pub_row["min_client_version"] == "0.2.5"
+    assert pub_row["client_download_url"].startswith("https://")
+
+    policy = client.get("/api/contests/ver-check/policy").json()["policy"]
+    assert policy["min_client_version"] == "0.2.5"
+
+    base_bind = {
+        "contest_slug": "ver-check",
+        "machine_id": "ver-pc-01",
+        "platform": "darwin",
+        "hostname": "MAC-VER",
+        "consent_version": contest["consent_version"],
+        "consent_accepted_at": consent_at,
+        "dev_student_id": "24125023005",
+        "dev_display_name": "张三",
+    }
+
+    # 老客户端不传 client_version -> 426 Upgrade Required
+    legacy = client.post("/api/client/sessions/bind", json=base_bind)
+    assert legacy.status_code == 426
+    assert "0.2.5" in legacy.json()["detail"]
+
+    # 版本过低（0.2.4 < 0.2.5）-> 426
+    too_old = client.post(
+        "/api/client/sessions/bind",
+        json={**base_bind, "client_version": "0.2.4"},
+    )
+    assert too_old.status_code == 426
+    assert "0.2.4" in too_old.json()["detail"]
+
+    # 版本达标（0.2.10 >= 0.2.5，验证数值比较而非字典序）-> 200
+    ok = client.post(
+        "/api/client/sessions/bind",
+        json={**base_bind, "client_version": "0.2.10"},
+    )
+    assert ok.status_code == 200, ok.text
+    sid = ok.json()["session_id"]
+
+    overview = client.get(
+        "/api/monitor/contests/ver-check/overview", headers=proctor_headers
+    ).json()
+    assert overview["contest"]["min_client_version"] == "0.2.5"
+    assert overview["items"][0]["session"]["client_version"] == "0.2.10"
+
+    detail = client.get(f"/api/monitor/sessions/{sid}", headers=proctor_headers).json()
+    assert detail["session"]["client_version"] == "0.2.10"
+
+    # 离线报告验真同样应校验客户端版本
+    signed_policy = client.get("/api/contests/ver-check/policy").json()
+    entries = _build_chain(
+        [
+            {
+                "event_type": "POLICY_LOADED",
+                "occurred_at": "2026-05-10T01:00:00Z",
+                "mono_ms": 100,
+                "detail": {"mode": "standalone"},
+            }
+        ]
+    )
+    base_report = {
+        "schema_version": "0.2.0",
+        "exported_at": "2026-05-10T02:00:00Z",
+        "signed_policy": signed_policy,
+        "session": {
+            "session_id": "ver-report-1",
+            "contest_id": "ver-check",
+            "mode": "standalone",
+            "team_code": "T01",
+            "team_name": "韶关一队",
+            "student_id": "24125023005",
+            "display_name": "张三",
+            "machine_id": "ver-pc-01",
+            "platform": "darwin",
+            "hostname": "MAC-VER",
+            "started_at": "2026-05-10T01:00:00Z",
+            "ended_at": "2026-05-10T02:00:00Z",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": consent_at,
+            "detector_status": "OK",
+            "client_version": "0.2.4",
+        },
+        "presence_intervals": [],
+        "total_client_mono_ms": 60_000,
+        "screenshots": [],
+        "entries": entries,
+        "head_hash": entries[-1]["entry_hash"],
+    }
+    old_rep = client.post(
+        "/api/monitor/reports/verify",
+        headers=proctor_headers,
+        json={"report": base_report, "persist": False},
+    ).json()
+    assert old_rep["valid"] is False
+    assert any("0.2.4" in e and "0.2.5" in e for e in old_rep["errors"])
+
+    good_report = {
+        **base_report,
+        "session": {**base_report["session"], "client_version": "0.2.5"},
+    }
+    good_rep = client.post(
+        "/api/monitor/reports/verify",
+        headers=proctor_headers,
+        json={"report": good_report, "persist": False},
+    ).json()
+    assert good_rep["valid"] is True

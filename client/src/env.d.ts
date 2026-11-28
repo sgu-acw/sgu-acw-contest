@@ -13,6 +13,19 @@ export interface PublicContestSummary {
   end_at: string
   mode: 'assisted' | 'standalone'
   phase: 'running' | 'upcoming' | 'ended'
+  min_client_version?: string
+  client_download_url?: string
+}
+
+export interface PolicyLoadResponse {
+  canceled?: boolean
+  valid?: boolean
+  version_blocked?: boolean
+  current_version?: string
+  min_client_version?: string
+  client_download_url?: string
+  contest_title?: string
+  envelope?: SignedPolicyEnvelope
 }
 
 export interface ContestBrowserState {
@@ -51,6 +64,7 @@ export interface ClientRuntimeSnapshot {
   in_browser: boolean
   offline_locked: boolean
   offline_since: string | null
+  client_version: string
   loaded_policy: PolicyBundle | null
   session: ReportSessionMeta | null
   can_copy_contest_password: boolean
@@ -82,11 +96,12 @@ export interface ResumableSessionInfo {
 export interface ContestClientBridge {
   platform: string
   listPublicContests(apiBaseUrl: string): Promise<PublicContestSummary[]>
-  fetchPolicyOnline(apiBaseUrl: string, contestSlug: string): Promise<{ valid: boolean; envelope: SignedPolicyEnvelope }>
-  importPolicyFile(): Promise<{ canceled: boolean; valid?: boolean; envelope?: SignedPolicyEnvelope }>
+  fetchPolicyOnline(apiBaseUrl: string, contestSlug: string): Promise<PolicyLoadResponse>
+  importPolicyFile(): Promise<PolicyLoadResponse>
   checkResumableSession(contestId: string): Promise<ResumableSessionInfo | null>
   runPrecheck(): Promise<PrecheckResult>
   openScreenSettings(): Promise<{ ok: boolean }>
+  openExternalUrl(url: string): Promise<{ ok: boolean }>
   bindAssistedOAuth(payload: {
     consentAcceptedAt: string
     loginMethod?: 'qr'

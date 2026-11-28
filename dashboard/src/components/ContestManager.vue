@@ -882,6 +882,26 @@ async function saveConsent() {
                 <dt class="text-muted-foreground">已绑定会话 / 队伍</dt>
                 <dd class="mt-1 font-mono text-foreground">{{ displayedContest.session_count }} / {{ displayedContest.team_count }}</dd>
               </div>
+              <div class="sm:col-span-2">
+                <dt class="text-muted-foreground">最低客户端版本</dt>
+                <dd class="mt-1 flex flex-wrap items-center gap-2">
+                  <span v-if="displayedContest.min_client_version" class="font-mono text-foreground">
+                    ≥ v{{ displayedContest.min_client_version }}
+                  </span>
+                  <span v-else class="text-muted-foreground">不限制</span>
+                  <a
+                    v-if="displayedContest.client_download_url"
+                    :href="displayedContest.client_download_url"
+                    target="_blank"
+                    rel="noopener"
+                    class="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                    :title="displayedContest.client_download_url"
+                  >
+                    <ExternalLink class="h-3 w-3" />
+                    客户端下载页
+                  </a>
+                </dd>
+              </div>
 
               <div class="sm:col-span-2">
                 <dt class="text-muted-foreground">牛客比赛地址</dt>

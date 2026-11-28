@@ -87,6 +87,20 @@ def init_db() -> None:
                     "ADD COLUMN allow_unregistered_participants BOOLEAN NOT NULL DEFAULT 0"
                 )
             )
+        if contest_cols and "min_client_version" not in contest_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contests "
+                    "ADD COLUMN min_client_version VARCHAR(32) NOT NULL DEFAULT ''"
+                )
+            )
+        if contest_cols and "client_download_url" not in contest_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contests "
+                    "ADD COLUMN client_download_url VARCHAR(512) NOT NULL DEFAULT ''"
+                )
+            )
         team_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(teams)")).all()}
         if team_cols and "is_auto_registered" not in team_cols:
             conn.execute(
@@ -117,6 +131,13 @@ def init_db() -> None:
                 text(
                     "ALTER TABLE contest_sessions "
                     "ADD COLUMN current_url VARCHAR(512) NOT NULL DEFAULT ''"
+                )
+            )
+        if sess_cols and "client_version" not in sess_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE contest_sessions "
+                    "ADD COLUMN client_version VARCHAR(32) NOT NULL DEFAULT ''"
                 )
             )
     _merge_default_forbidden_patterns(engine)

@@ -76,6 +76,8 @@ export interface ContestRecord {
   allowed_apps?: string[]
   allow_precheck_bypass?: boolean
   allow_unregistered_participants?: boolean
+  min_client_version?: string
+  client_download_url?: string
   has_unlock_pin: boolean
   public_key_pem: string
   team_count: number
@@ -122,6 +124,7 @@ export interface MonitorOverviewItem {
     precheck_exempted?: boolean
     platform: string
     hostname: string
+    client_version?: string
     mode: string
     status: string
     detector_status: 'OK' | 'UNSUPPORTED' | 'ERROR'
@@ -156,6 +159,8 @@ export interface MonitorOverview {
     heartbeat_interval_sec: number
     allow_precheck_bypass?: boolean
     allow_unregistered_participants?: boolean
+    min_client_version?: string
+    client_download_url?: string
     screenshot?: ScreenshotPolicy
     has_contest_password?: boolean
   }
@@ -188,6 +193,7 @@ export interface SessionDetailData {
     precheck_exempted?: boolean
     platform: string
     hostname: string
+    client_version?: string
     mode: string
     status: string
     consent_version: string

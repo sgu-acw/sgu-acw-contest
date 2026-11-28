@@ -34,6 +34,7 @@ from ..models import (
     build_default_browser_policy,
 )
 from ..schemas import ContestCreate, ContestUpdate, TeamImportRequest, TeamIn
+from ..version import normalize_semver
 
 router = APIRouter(prefix="/api/contests", tags=["contests"])
 
@@ -75,6 +76,34 @@ def _validated_api_base_url(url: str) -> str:
     return cleaned
 
 
+def _validated_min_client_version(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    normalized = normalize_semver(cleaned)
+    if normalized is None:
+        raise HTTPException(
+            status_code=400,
+            detail="最低客户端版本格式无效，请填写如 0.2.5 的语义化版本号",
+        )
+    return normalized
+
+
+def _validated_download_url(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(
+            status_code=400, detail="请输入有效的 HTTP 或 HTTPS 客户端下载链接"
+        )
+    return cleaned
+
+
 def _resolved_browser_policy(contest: Contest) -> dict[str, Any]:
     raw = json.loads(contest.browser_config_json or "{}")
     policy = (
@@ -110,6 +139,8 @@ def build_signed_policy(contest: Contest) -> dict[str, Any]:
         "consent_text": contest.consent_text,
         "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
         "allow_unregistered_participants": bool(contest.allow_unregistered_participants),
+        "min_client_version": contest.min_client_version,
+        "client_download_url": contest.client_download_url,
         "browser": _resolved_browser_policy(contest),
         "screenshot": json.loads(contest.screenshot_config_json),
         "server_policy": {
@@ -154,6 +185,8 @@ def _serialize_contest(contest: Contest, db: Session) -> dict[str, Any]:
         "consent_text": contest.consent_text,
         "allow_precheck_bypass": bool(contest.allow_precheck_bypass),
         "allow_unregistered_participants": bool(contest.allow_unregistered_participants),
+        "min_client_version": contest.min_client_version,
+        "client_download_url": contest.client_download_url,
         "has_unlock_pin": bool(contest.standalone_unlock_hash),
         "public_key_pem": contest.ed25519_public_pem,
         "screenshot": json.loads(contest.screenshot_config_json),
@@ -178,6 +211,8 @@ def list_public_contests(db: Session = Depends(get_session)) -> list[dict[str, A
             "end_at": _iso_utc(contest.end_at),
             "mode": contest.mode,
             "phase": "upcoming" if now < as_utc(contest.start_at) else "running",
+            "min_client_version": contest.min_client_version,
+            "client_download_url": contest.client_download_url,
         }
         for contest in rows
     ]
@@ -246,6 +281,8 @@ def create_contest(
         consent_text=(payload.consent_text or DEFAULT_CONSENT_TEXT).strip(),
         allow_precheck_bypass=payload.allow_precheck_bypass,
         allow_unregistered_participants=payload.allow_unregistered_participants,
+        min_client_version=_validated_min_client_version(payload.min_client_version),
+        client_download_url=_validated_download_url(payload.client_download_url),
         screenshot_config_json=json.dumps(payload.screenshot.model_dump(), ensure_ascii=False),
         browser_config_json=json.dumps(browser_policy, ensure_ascii=False),
         forbidden_apps_json=json.dumps(forbidden, ensure_ascii=False),
@@ -323,6 +360,10 @@ def update_contest(
         contest.allow_precheck_bypass = payload.allow_precheck_bypass
     if payload.allow_unregistered_participants is not None:
         contest.allow_unregistered_participants = payload.allow_unregistered_participants
+    if payload.min_client_version is not None:
+        contest.min_client_version = _validated_min_client_version(payload.min_client_version)
+    if payload.client_download_url is not None:
+        contest.client_download_url = _validated_download_url(payload.client_download_url)
     if payload.screenshot is not None:
         screenshot = json.loads(contest.screenshot_config_json)
         screenshot.update(payload.screenshot.model_dump(exclude_unset=True))
