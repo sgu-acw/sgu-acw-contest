@@ -141,6 +141,7 @@ def build_signed_policy(contest: Contest) -> dict[str, Any]:
         "allow_unregistered_participants": bool(contest.allow_unregistered_participants),
         "min_client_version": contest.min_client_version,
         "client_download_url": contest.client_download_url,
+        "has_contest_password": bool(contest.contest_password),
         "browser": _resolved_browser_policy(contest),
         "screenshot": json.loads(contest.screenshot_config_json),
         "server_policy": {

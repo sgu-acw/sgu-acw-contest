@@ -69,6 +69,8 @@ export interface PolicyBundle {
   min_client_version?: string
   /** 版本过低时提示选手下载最新版客户端的地址（选填）。 */
   client_download_url?: string
+  /** 赛事是否已配置牛客参赛密码（不含明文密码，仅用于客户端决定是否展示复制密码按钮）。 */
+  has_contest_password?: boolean
   browser?: BrowserPolicy
   screenshot: ScreenshotPolicy
   server_policy: ServerPolicyConfig

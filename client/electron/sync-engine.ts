@@ -27,6 +27,7 @@ export interface RemotePollResult {
   commands: RemoteClientCommand[]
   precheckExempted?: boolean
   contestAllowPrecheckBypass?: boolean
+  hasContestPassword?: boolean
   error?: string
 }
 
@@ -140,6 +141,7 @@ export class ContestSyncEngine {
         pending_commands?: RemoteClientCommand[]
         precheck_exempted?: boolean
         contest_allow_precheck_bypass?: boolean
+        has_contest_password?: boolean
       }
       this.serverConnected = true
       this.consecutiveFailures = 0
@@ -153,6 +155,7 @@ export class ContestSyncEngine {
         commands: Array.isArray(data.pending_commands) ? data.pending_commands : [],
         precheckExempted: data.precheck_exempted,
         contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
+        hasContestPassword: data.has_contest_password,
       }
     } catch (err) {
       this.serverConnected = false
@@ -183,6 +186,7 @@ export class ContestSyncEngine {
         commands?: RemoteClientCommand[]
         precheck_exempted?: boolean
         contest_allow_precheck_bypass?: boolean
+        has_contest_password?: boolean
       }
       this.serverConnected = true
       this.consecutiveFailures = 0
@@ -193,6 +197,7 @@ export class ContestSyncEngine {
         commands: Array.isArray(data.commands) ? data.commands : [],
         precheckExempted: data.precheck_exempted,
         contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
+        hasContestPassword: data.has_contest_password,
       }
     } catch (err) {
       this.serverConnected = false

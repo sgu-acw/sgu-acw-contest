@@ -174,6 +174,15 @@ const currentStep = computed(() => {
 const precheckCanBypass = computed(() =>
   Boolean(precheckResult.value?.can_bypass || runtime.value?.can_bypass_precheck),
 )
+const precheckScreenMissing = computed(() =>
+  Boolean(
+    precheckResult.value?.missing_screen_permission ??
+      (isMac && runtime.value?.screen_permission !== 'granted'),
+  ),
+)
+const precheckBlocked = computed(() =>
+  Boolean(precheckResult.value?.has_blocking_violations || precheckScreenMissing.value),
+)
 const activeViolations = computed(() =>
   (runtime.value?.latest_scan?.matches ?? []).filter((m) => m.severity === 'violation'),
 )
@@ -181,26 +190,22 @@ const activeWarnings = computed(() =>
   (runtime.value?.latest_scan?.matches ?? []).filter((m) => m.severity === 'warn'),
 )
 
-/**
- * 物理巡场状态灯牌（绿 / 黄 / 红）：
- * - 红灯：当前存在未关闭的违规可见窗口（或检测器报错）
- * - 黄灯：曾经触发过违规/提醒、曾中途退出过、或 Wayland 受限
- * - 绿灯：一切正常
- */
 const patrolLevel = computed<'green' | 'yellow' | 'red'>(() => {
   if (!runtime.value) return 'green'
   if (
     runtime.value.offline_locked ||
-    activeViolations.value.length > 0 ||
+    (runtime.value.monitoring_enforced && activeViolations.value.length > 0) ||
     runtime.value.latest_scan?.detector_status === 'ERROR'
   ) {
     return 'red'
   }
   if (
+    activeViolations.value.length > 0 ||
     activeWarnings.value.length > 0 ||
     runtime.value.total_violation_count > 0 ||
     runtime.value.exit_count > 0 ||
     runtime.value.session?.mode === 'standalone' ||
+    !runtime.value.sync?.server_connected ||
     runtime.value.latest_scan?.detector_status === 'UNSUPPORTED'
   ) {
     return 'yellow'
@@ -219,11 +224,6 @@ function flash(msg: string) {
   window.setTimeout(() => {
     if (notice.value === msg) notice.value = ''
   }, 4000)
-}
-
-function fmtMinutes(ms: number): string {
-  const mins = Math.max(0, Math.floor(ms / 60000))
-  return `${mins}m`
 }
 
 function fmtDuration(ms: number): string {
@@ -282,7 +282,7 @@ function friendlyEventLabel(type: string): string {
 
 function syncBrowserBounds() {
   if (!bridge || !inBrowserMode.value) return
-  const h = topChromeRef.value ? Math.ceil(topChromeRef.value.getBoundingClientRect().height) : 48
+  const h = topChromeRef.value ? Math.ceil(topChromeRef.value.getBoundingClientRect().height) : 44
   void bridge.setBrowserLayout({
     visible: !showSummaryView.value && !runtime.value?.offline_locked,
     topOffset: h,
@@ -509,12 +509,22 @@ async function startOfflineContest() {
   }
 }
 
+async function requestScreenPermission() {
+  if (!bridge) return
+  try {
+    await bridge.openScreenSettings()
+    await runPrecheck()
+  } catch (err) {
+    error.value = formatError(err, '无法打开系统屏幕录制设置，请手动前往系统设置开启权限')
+  }
+}
+
 async function openContestBrowser() {
   if (!bridge) return
   busy.value = true
   error.value = ''
   try {
-    runtime.value = await bridge.enterContestBrowser(48)
+    runtime.value = await bridge.enterContestBrowser(44)
     await nextTick()
     syncBrowserBounds()
   } catch (err) {
@@ -651,14 +661,14 @@ onBeforeUnmount(() => {
     <!-- ==================== 比赛内嵌浏览器模式：顶部巡场状态栏 + 警示条 ==================== -->
     <div v-if="inBrowserMode && runtime?.session" ref="topChromeRef" class="sticky top-0 z-30 shrink-0">
       <header
-        class="titlebar-drag flex h-12 items-center justify-between gap-2 border-b border-border bg-background/95 px-3 backdrop-blur"
+        class="titlebar-drag flex h-11 items-center justify-between gap-3 border-b border-border bg-background px-3"
         :class="isMac ? 'pl-20' : ''"
       >
-        <!-- 左侧：受限浏览器导航按钮（无任意 URL 输入框） -->
-        <div class="titlebar-no-drag flex min-w-0 items-center gap-1">
+        <!-- 左侧：受限浏览器导航 + 页面标题（仅标题截断，按钮绝不换行） -->
+        <div class="titlebar-no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
           <button
             type="button"
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-35"
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-35"
             :disabled="!runtime.browser.canGoBack"
             title="后退"
             @click="bridge?.browserAction('back')"
@@ -667,7 +677,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-35"
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-35"
             :disabled="!runtime.browser.canGoForward"
             title="前进"
             @click="bridge?.browserAction('forward')"
@@ -676,7 +686,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             title="刷新当前页"
             @click="bridge?.browserAction('reload')"
           >
@@ -684,103 +694,107 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             title="返回赛事主页"
             @click="bridge?.browserAction('home')"
           >
-            <Home class="h-3.5 w-3.5" />
-            <span class="hidden md:inline">赛事主页</span>
+            <Home class="h-3.5 w-3.5 shrink-0" />
+            <span class="hidden sm:inline">主页</span>
           </button>
-          <span class="mx-1 hidden h-4 w-px bg-border lg:inline-block" />
-          <span class="hidden max-w-[200px] truncate text-xs text-muted-foreground lg:inline">
+          <span class="mx-1.5 hidden h-3.5 w-px shrink-0 bg-border md:block" />
+          <span class="hidden min-w-0 truncate text-xs text-muted-foreground md:block">
             {{ runtime.browser.title || policy?.title }}
           </span>
         </div>
 
-        <!-- 中间：物理现场高辨识度巡场状态灯牌（绿 / 黄 / 红） -->
-        <div
-          class="titlebar-no-drag flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium"
-          :class="
-            patrolLevel === 'red'
-              ? 'border-destructive/50 bg-destructive/15 text-destructive'
-              : patrolLevel === 'yellow'
-                ? 'border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-          "
-        >
-          <span
-            class="h-2 w-2 shrink-0 rounded-full"
-            :class="
-              patrolLevel === 'red'
-                ? 'bg-destructive animate-pulse'
-                : patrolLevel === 'yellow'
-                  ? 'bg-amber-500'
-                  : 'bg-emerald-500'
-            "
-          />
-          <span>
-            {{ runtime.session.mode === 'standalone' ? '离线模式' : runtime.sync?.server_connected ? '在线' : '离线缓存' }}
-          </span>
-          <span>·</span>
-          <span>
-            {{
-              runtime.offline_locked
-                ? '离线锁定'
-                : patrolLevel === 'red'
-                  ? `受限窗口 (${activeViolations.length})`
+        <!-- 右侧：简洁状态、倒计时与功能按钮（严格单行不换行） -->
+        <div class="titlebar-no-drag flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <div class="flex items-center gap-1.5 text-xs">
+            <span
+              class="h-1.5 w-1.5 shrink-0 rounded-full"
+              :class="
+                patrolLevel === 'red'
+                  ? 'bg-destructive'
                   : patrolLevel === 'yellow'
-                    ? `异常记录 (${runtime.total_violation_count})`
-                    : '状态正常'
-            }}
-          </span>
-          <span class="hidden sm:inline">· 在场 {{ fmtMinutes(runtime.client_mono_ms) }}</span>
-          <span class="hidden md:inline">· 退出 {{ runtime.exit_count }}</span>
-          <span class="hidden lg:inline">· {{ runtime.session.team_code }} {{ runtime.session.display_name }}</span>
-        </div>
-
-        <!-- 右侧：摘要与凭证 / 主题 / 退出 -->
-        <div class="titlebar-no-drag flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <div v-if="contestTime" class="flex items-center gap-1 px-1 text-xs">
-            <span class="text-muted-foreground">{{ contestTime.label }}</span>
-            <span v-if="contestTime.remaining" class="font-mono font-semibold tabular-nums">{{ contestTime.remaining }}</span>
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+              "
+            />
+            <span
+              :class="
+                patrolLevel === 'red'
+                  ? 'font-medium text-destructive'
+                  : patrolLevel === 'yellow'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-muted-foreground'
+              "
+            >
+              {{
+                runtime.offline_locked
+                  ? '离线锁定'
+                  : activeViolations.length > 0 && runtime.monitoring_enforced
+                    ? `受限窗口 ${activeViolations.length}`
+                    : runtime.total_violation_count > 0
+                      ? `异常 ${runtime.total_violation_count}`
+                      : runtime.session.mode === 'standalone'
+                        ? '离线'
+                        : runtime.sync?.server_connected
+                          ? '在线'
+                          : '重连中'
+              }}
+            </span>
+            <span class="hidden max-w-[100px] truncate text-muted-foreground xl:inline">
+              · {{ runtime.session.display_name }}
+            </span>
           </div>
-          <button
-            v-if="runtime.can_copy_contest_password"
-            type="button"
-            class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs hover:bg-accent disabled:opacity-50"
-            :disabled="copyingPassword"
-            aria-label="复制参赛密码"
-            title="复制参赛密码"
-            @click="copyContestPassword"
-          >
-            <Clipboard class="h-3.5 w-3.5" />
-            <span class="hidden md:inline">复制密码</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent"
-            @click="toggleSummary(!showSummaryView)"
-          >
-            <FileText class="h-3.5 w-3.5" />
-            {{ showSummaryView ? '返回赛事' : '运行摘要' }}
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            :title="isDark ? '切换至浅色外观' : '切换至深色外观'"
-            @click="toggleTheme"
-          >
-            <Sun v-if="isDark" class="h-3.5 w-3.5" />
-            <Moon v-else class="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs text-muted-foreground hover:border-destructive/50 hover:text-destructive"
-            @click="safeExit"
-          >
-            <LogOut class="h-3.5 w-3.5" />
-            <span class="hidden sm:inline">退出</span>
-          </button>
+
+          <span v-if="contestTime" class="h-3.5 w-px bg-border" />
+          <div v-if="contestTime" class="flex items-center gap-1 text-xs">
+            <span class="text-muted-foreground">{{ contestTime.label }}</span>
+            <span v-if="contestTime.remaining" class="font-mono font-medium tabular-nums text-foreground">{{ contestTime.remaining }}</span>
+          </div>
+
+          <span class="h-3.5 w-px bg-border" />
+          <div class="flex items-center gap-0.5">
+            <button
+              v-if="runtime.can_copy_contest_password"
+              type="button"
+              class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+              :disabled="copyingPassword"
+              aria-label="复制参赛密码"
+              title="复制牛客参赛密码"
+              @click="copyContestPassword"
+            >
+              <Clipboard class="h-3.5 w-3.5 shrink-0" />
+              <span class="hidden lg:inline">复制密码</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors"
+              :class="showSummaryView ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'"
+              @click="toggleSummary(!showSummaryView)"
+            >
+              <FileText class="h-3.5 w-3.5 shrink-0" />
+              <span>{{ showSummaryView ? '返回赛事' : '运行摘要' }}</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              :title="isDark ? '切换至浅色外观' : '切换至深色外观'"
+              @click="toggleTheme"
+            >
+              <Sun v-if="isDark" class="h-3.5 w-3.5" />
+              <Moon v-else class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-destructive"
+              @click="safeExit"
+            >
+              <LogOut class="h-3.5 w-3.5 shrink-0" />
+              <span class="hidden sm:inline">退出</span>
+            </button>
+          </div>
         </div>
       </header>
       <div v-if="copyNotice" class="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1 text-xs" :class="copyNotice.error && 'text-destructive'">
@@ -788,7 +802,7 @@ onBeforeUnmount(() => {
         <button type="button" class="p-1" aria-label="关闭提示" @click="copyNotice = null"><X class="h-3.5 w-3.5" /></button>
       </div>
 
-      <!-- 红灯顶部警示条（非阻塞，不打断下方提交代码） -->
+      <!-- 受限窗口警示条（非阻塞，不打断下方提交代码） -->
       <div
         v-if="activeViolations.length > 0"
         class="flex items-center justify-between gap-3 border-b border-destructive/30 bg-destructive px-4 py-1.5 text-xs font-medium text-destructive-foreground"
@@ -796,7 +810,7 @@ onBeforeUnmount(() => {
         <div class="flex min-w-0 items-center gap-2">
           <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
           <span class="truncate">
-            检测到受限窗口：{{ activeViolations.map((m) => `${m.process_name}${m.title ? `（${m.title}）` : ''}`).join('、') }}，已记入本场记录，请立即关闭。
+            检测到受限窗口：{{ activeViolations.map((m) => `${m.process_name}${m.title ? `（${m.title}）` : ''}`).join('、') }}，{{ runtime.monitoring_enforced ? '已记入本场记录，请立即关闭。' : '请在正式开赛前关闭。' }}
           </span>
         </div>
       </div>
@@ -804,12 +818,12 @@ onBeforeUnmount(() => {
       <!-- 即时通讯等提醒级别窗口条 -->
       <div
         v-else-if="activeWarnings.length > 0"
-        class="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-1.5 text-xs text-amber-900 dark:text-amber-200"
+        class="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-900 dark:text-amber-200"
       >
         <div class="flex min-w-0 items-center gap-2">
           <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
           <span class="truncate">
-            检测到通讯软件窗口（{{ activeWarnings.map((m) => m.process_name).join('、') }}），请尽快关闭以避免产生异常记录。
+            检测到通讯软件窗口（{{ activeWarnings.map((m) => m.process_name).join('、') }}），{{ runtime.monitoring_enforced ? '请尽快关闭。' : '建议在开赛前关闭。' }}
           </span>
         </div>
       </div>
@@ -1525,9 +1539,13 @@ onBeforeUnmount(() => {
 
               <div v-if="isMac" class="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
-                  <p class="font-medium text-foreground">macOS 屏幕录制权限</p>
+                  <p class="font-medium text-foreground">屏幕录制权限（必选）</p>
                   <p class="mt-0.5 text-muted-foreground">
-                    用于赛事期间的桌面环境核查与屏幕抓拍，请先完成系统授权。
+                    {{
+                      precheckResult.screen_permission === 'granted'
+                        ? '已授权，可用于赛事期间的桌面核查与屏幕抓拍。'
+                        : '未开启时无法进入竞赛浏览器；开启后如系统提示请重新打开客户端，再点击「重新检测」。'
+                    }}
                   </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
@@ -1536,18 +1554,18 @@ onBeforeUnmount(() => {
                     :class="
                       precheckResult.screen_permission === 'granted'
                         ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                        : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                        : 'border-destructive/35 bg-destructive/10 text-destructive'
                     "
                   >
-                    {{ precheckResult.screen_permission === 'granted' ? '已授权' : '待授权' }}
+                    {{ precheckResult.screen_permission === 'granted' ? '已授权' : '未授权' }}
                   </span>
                   <button
                     v-if="precheckResult.screen_permission !== 'granted'"
                     type="button"
                     class="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-accent"
-                    @click="bridge?.openScreenSettings()"
+                    @click="requestScreenPermission"
                   >
-                    前往设置
+                    授权 / 前往设置
                   </button>
                 </div>
               </div>
@@ -1587,7 +1605,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div
-              v-else-if="precheckResult.scan.detector_status === 'OK'"
+              v-else-if="!precheckBlocked && precheckResult.scan.detector_status === 'OK'"
               class="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-400"
             >
               <CheckCircle2 class="h-4 w-4 shrink-0" />
@@ -1595,29 +1613,33 @@ onBeforeUnmount(() => {
             </div>
 
             <div
-              v-if="precheckResult.has_blocking_violations && precheckCanBypass"
+              v-if="precheckBlocked && precheckCanBypass"
               class="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-300"
             >
-              已获得本场赛事放行许可，可进入竞赛浏览器；比赛期间系统仍将持续记录桌面窗口状态。
+              已获得本场赛事豁免放行，可进入竞赛浏览器；比赛期间系统仍将持续记录桌面窗口状态。
             </div>
 
             <div class="space-y-2">
               <button
                 type="button"
                 class="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-                :disabled="busy || (precheckResult.has_blocking_violations && !precheckCanBypass)"
+                :disabled="busy || (precheckBlocked && !precheckCanBypass)"
                 @click="openContestBrowser"
               >
                 <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
                 <ShieldCheck v-else class="h-4 w-4" />
                 {{
-                  precheckResult.has_blocking_violations && !precheckCanBypass
-                    ? '请先关闭上述受限窗口'
+                  precheckBlocked && !precheckCanBypass
+                    ? precheckScreenMissing && precheckResult.has_blocking_violations
+                      ? '请先授权屏幕录制权限并关闭受限窗口'
+                      : precheckScreenMissing
+                        ? '请先授权屏幕录制权限'
+                        : '请先关闭上述受限窗口'
                     : '进入竞赛浏览器'
                 }}
               </button>
               <p
-                v-if="precheckResult.has_blocking_violations && !precheckCanBypass"
+                v-if="precheckBlocked && !precheckCanBypass"
                 class="text-center text-xs text-muted-foreground"
               >
                 如存在特殊情况，请联系现场监考人员协助处理。

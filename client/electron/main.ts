@@ -16,6 +16,7 @@ import {
   Notification,
   app,
   clipboard,
+  desktopCapturer,
   dialog,
   ipcMain,
   nativeTheme,
@@ -70,6 +71,15 @@ let offlineLocked = false
 let offlineSince: string | null = null
 let sessionPrecheckExempted = false
 let liveContestAllowBypass: boolean | null = null
+let liveHasContestPassword: boolean | null = null
+let screenPermissionProbed = false
+
+function isViolationMonitoringActive(): boolean {
+  if (!sessionActive || !inBrowserMode || !loadedEnvelope) return false
+  const startMs = Date.parse(loadedEnvelope.policy.start_at)
+  if (Number.isFinite(startMs) && Date.now() < startMs) return false
+  return true
+}
 
 function canBypassPrecheck(): boolean {
   return bypassSource() !== null
@@ -92,6 +102,13 @@ function handleConnectivityResult(res: RemotePollResult) {
     res.contestAllowPrecheckBypass !== liveContestAllowBypass
   ) {
     liveContestAllowBypass = res.contestAllowPrecheckBypass
+    changed = true
+  }
+  if (
+    typeof res.hasContestPassword === 'boolean' &&
+    res.hasContestPassword !== liveHasContestPassword
+  ) {
+    liveHasContestPassword = res.hasContestPassword
     changed = true
   }
 
@@ -209,6 +226,7 @@ function buildRuntimeSnapshot() {
     return {
       active: false,
       in_browser: false,
+      monitoring_enforced: false,
       offline_locked: false,
       offline_since: null,
       client_version: getClientVersion(),
@@ -231,19 +249,24 @@ function buildRuntimeSnapshot() {
     }
   }
   const st = auditStore.getState()
+  const activePolicy = loadedEnvelope?.policy ?? st.signed_policy.policy
   const exitCount = st.entries.filter((e) => e.payload.event_type === 'CLIENT_EXITED').length
   const totalViolations = st.entries.filter(
-    (e) => e.payload.event_type === 'WINDOW_VIOLATION_ENTER',
+    (e) =>
+      e.payload.event_type === 'WINDOW_VIOLATION_ENTER' &&
+      e.payload.detail?.severity !== 'warn',
   ).length
+  const hasContestPassword = Boolean(liveHasContestPassword ?? activePolicy.has_contest_password)
   return {
     active: sessionActive,
     in_browser: inBrowserMode,
+    monitoring_enforced: isViolationMonitoringActive(),
     offline_locked: offlineLocked,
     offline_since: offlineSince,
     client_version: getClientVersion(),
-    loaded_policy: loadedEnvelope?.policy ?? st.signed_policy.policy,
+    loaded_policy: activePolicy,
     session: st.session,
-    can_copy_contest_password: sessionActive && Boolean(st.session_token),
+    can_copy_contest_password: sessionActive && Boolean(st.session_token) && hasContestPassword,
     client_mono_ms: presenceTracker.getTotalMonoMs(),
     latest_scan: latestScan,
     sync: syncEngine?.getSnapshot() ?? null,
@@ -332,6 +355,13 @@ async function runOneWindowScan() {
       detector_status: result.detector_status,
       detector_detail: result.detector_detail,
     })
+  }
+
+  // 未进入竞赛浏览器（赛前检查阶段）或赛事尚未到开赛时间前，不计入窗口异常记录
+  if (!isViolationMonitoringActive()) {
+    activeViolationKeys.clear()
+    pushRuntimeState()
+    return
   }
 
   const nextKeys = new Set<string>()
@@ -439,11 +469,8 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
       pushRuntimeState()
     },
   )
-  // 隐私底线：单机模式绝不自动悄悄攒本地截图；在线模式仅按策略或监考人工按需抓拍
-  if (st.session.mode === 'assisted') {
-    screenshotScheduler.start(st.session.consent_accepted_at)
-  }
-
+  activeViolationKeys.clear()
+  // 定时截图推迟至通过赛前检查并进入竞赛浏览器后启动；赛前阶段不自动截图
   sessionActive = true
   void runOneWindowScan()
 
@@ -461,7 +488,7 @@ function startMonitoringRuntime(envelope: SignedPolicyEnvelope, store: LocalAudi
       detectorDetail: latestScan?.detector_detail ?? '',
       visibleCount: latestScan?.visible_count ?? 0,
       visibleWindows: latestScan?.windows ?? [],
-      activeViolations: latestScan?.matches ?? [],
+      activeViolations: isViolationMonitoringActive() ? (latestScan?.matches ?? []) : [],
       currentUrl: contestBrowser?.getState().url || '',
     })
     handleConnectivityResult(res)
@@ -749,10 +776,13 @@ function registerIpcHandlers() {
 
       const sessionId = String(bindData.session_id)
       const sessionToken = String(bindData.session_token)
+      const signedFromBind = bindData.signed_policy as SignedPolicyEnvelope | undefined
       sessionPrecheckExempted = Boolean(bindData.precheck_exempted)
       liveContestAllowBypass = Boolean(
-        (bindData.signed_policy as SignedPolicyEnvelope | undefined)?.policy?.allow_precheck_bypass ??
-          policy.allow_precheck_bypass,
+        signedFromBind?.policy?.allow_precheck_bypass ?? policy.allow_precheck_bypass,
+      )
+      liveHasContestPassword = Boolean(
+        signedFromBind?.policy?.has_contest_password ?? policy.has_contest_password,
       )
       const team = bindData.team as {
         team_code: string
@@ -905,6 +935,7 @@ function registerIpcHandlers() {
       }
       sessionPrecheckExempted = false
       liveContestAllowBypass = null
+      liveHasContestPassword = false
       startMonitoringRuntime(loadedEnvelope, store, resumed)
       return buildRuntimeSnapshot()
     },
@@ -957,12 +988,25 @@ function registerIpcHandlers() {
       const polled = await syncEngine.pollCommands()
       handleConnectivityResult(polled)
     }
+    if (
+      process.platform === 'darwin' &&
+      getScreenPermissionStatus() === 'not-determined' &&
+      !screenPermissionProbed
+    ) {
+      screenPermissionProbed = true
+      await desktopCapturer
+        .getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } })
+        .catch(() => [])
+    }
     const scan = await scanVisibleWindows(loadedEnvelope.policy.forbidden_apps)
     latestScan = scan
+    const screenPermission = getScreenPermissionStatus()
+    const missingScreenPermission = screenPermission !== 'granted'
     const blocking = scan.matches.filter((m) => m.severity === 'violation')
     return {
       platform: process.platform,
-      screen_permission: getScreenPermissionStatus(),
+      screen_permission: screenPermission,
+      missing_screen_permission: missingScreenPermission,
       scan,
       has_blocking_violations: blocking.length > 0,
       can_bypass: canBypassPrecheck(),
@@ -972,11 +1016,16 @@ function registerIpcHandlers() {
 
   ipcMain.handle('system:open-screen-settings', async () => {
     if (process.platform === 'darwin') {
-      await shell.openExternal(
-        'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
-      )
+      await desktopCapturer
+        .getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } })
+        .catch(() => [])
+      if (getScreenPermissionStatus() !== 'granted') {
+        await shell.openExternal(
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+        )
+      }
     }
-    return { ok: true }
+    return { ok: true, screen_permission: getScreenPermissionStatus() }
   })
 
   ipcMain.handle('system:open-external-url', async (_e, args: { url: string }) => {
@@ -996,16 +1045,26 @@ function registerIpcHandlers() {
   ipcMain.handle('browser:enter', (_e, args: { topOffset?: number }) => {
     if (!mainWindow || !loadedEnvelope) throw new Error('赛事尚未就绪')
     const activeViolationsNow = (latestScan?.matches ?? []).filter((m) => m.severity === 'violation')
-    if (activeViolationsNow.length > 0 && !canBypassPrecheck()) {
+    const screenPermission = getScreenPermissionStatus()
+    const missingScreenPermission = screenPermission !== 'granted'
+    const isBlocked = activeViolationsNow.length > 0 || missingScreenPermission
+    if (isBlocked && !canBypassPrecheck()) {
+      if (missingScreenPermission && activeViolationsNow.length > 0) {
+        throw new Error('请先授权屏幕录制权限并关闭受限窗口后重试')
+      }
+      if (missingScreenPermission) {
+        throw new Error('请先授权屏幕录制权限并重新检测后再进入比赛')
+      }
       throw new Error('当前仍存在未关闭的受限窗口，请关闭后重试')
     }
     if (auditStore && presenceTracker) {
       auditStore.append('PRECHECK_COMPLETED', presenceTracker.nowMonoMs(), {
         detector_status: latestScan?.detector_status ?? 'OK',
+        screen_permission: screenPermission,
         visible_count: latestScan?.visible_count ?? 0,
         active_warnings: latestScan?.matches.length ?? 0,
-        bypassed: activeViolationsNow.length > 0,
-        bypass_source: activeViolationsNow.length > 0 ? bypassSource() : null,
+        bypassed: isBlocked,
+        bypass_source: isBlocked ? bypassSource() : null,
       })
     }
     // 进入受限牛客浏览器时自动把窗口扩成舒适的做题尺寸
@@ -1030,7 +1089,13 @@ function registerIpcHandlers() {
       )
     }
     inBrowserMode = true
-    contestBrowser.open(loadedEnvelope.policy.browser, args.topOffset ?? 52)
+    activeViolationKeys.clear()
+    const st = auditStore?.getState()
+    if (st?.session.mode === 'assisted') {
+      screenshotScheduler?.start(st.session.consent_accepted_at)
+    }
+    contestBrowser.open(loadedEnvelope.policy.browser, args.topOffset ?? 44)
+    void runOneWindowScan()
     pushRuntimeState()
     return buildRuntimeSnapshot()
   })
@@ -1062,7 +1127,7 @@ function registerIpcHandlers() {
       detectorDetail: latestScan?.detector_detail ?? '',
       visibleCount: latestScan?.visible_count ?? 0,
       visibleWindows: latestScan?.windows ?? [],
-      activeViolations: latestScan?.matches ?? [],
+      activeViolations: isViolationMonitoringActive() ? (latestScan?.matches ?? []) : [],
       currentUrl: contestBrowser?.getState().url || '',
     })
     handleConnectivityResult(res)
@@ -1164,9 +1229,9 @@ function createWindow() {
     void mainWindow.loadFile(join(appDirectory, '../dist/index.html'))
   }
 
-  // 软限制退出提醒：不强制拦截系统，但弹出明确提示并写入审计链
+  // 软限制退出提醒：不强制拦截系统，但进入竞赛浏览器后退出会弹出明确提示并写入审计链
   mainWindow.on('close', (event) => {
-    if (allowForceClose || !sessionActive) return
+    if (allowForceClose || !sessionActive || !inBrowserMode) return
     event.preventDefault()
     if (auditStore && presenceTracker) {
       auditStore.append('CLIENT_EXIT_REQUESTED', presenceTracker.nowMonoMs(), { source: 'window_close' })

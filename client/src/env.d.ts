@@ -43,6 +43,7 @@ export interface ContestBrowserState {
 export interface PrecheckResult {
   platform: string
   screen_permission: string
+  missing_screen_permission: boolean
   scan: WindowScanResult
   has_blocking_violations: boolean
   can_bypass: boolean
@@ -62,6 +63,7 @@ export interface SyncStatusSnapshot {
 export interface ClientRuntimeSnapshot {
   active: boolean
   in_browser: boolean
+  monitoring_enforced?: boolean
   offline_locked: boolean
   offline_since: string | null
   client_version: string
@@ -100,7 +102,7 @@ export interface ContestClientBridge {
   importPolicyFile(): Promise<PolicyLoadResponse>
   checkResumableSession(contestId: string): Promise<ResumableSessionInfo | null>
   runPrecheck(): Promise<PrecheckResult>
-  openScreenSettings(): Promise<{ ok: boolean }>
+  openScreenSettings(): Promise<{ ok: boolean; screen_permission?: string }>
   openExternalUrl(url: string): Promise<{ ok: boolean }>
   bindAssistedOAuth(payload: {
     consentAcceptedAt: string

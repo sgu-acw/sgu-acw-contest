@@ -1118,3 +1118,108 @@ def test_min_client_version_enforcement_and_reporting(client, proctor_headers):
         json={"report": good_report, "persist": False},
     ).json()
     assert good_rep["valid"] is True
+
+
+def test_has_contest_password_flag_and_prestart_violations_ignored(client, proctor_headers):
+    now = datetime.now(UTC)
+    future_start = now + timedelta(minutes=30)
+    future_end = now + timedelta(hours=3)
+    resp = client.post(
+        "/api/contests",
+        headers=proctor_headers,
+        json={
+            "slug": "prestart-flag-test",
+            "title": "开赛前过滤与密码标记测试赛",
+            "start_at": future_start.isoformat(),
+            "end_at": future_end.isoformat(),
+            "mode": "assisted",
+            "fallback": "pin",
+            "api_base_url": "http://127.0.0.1:8095",
+            "heartbeat_interval_sec": 15,
+            "standalone_unlock_pin": "654321",
+            "allow_unregistered_participants": True,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    contest = resp.json()
+
+    # 未配置牛客密码时，签名策略包应明确标记 has_contest_password=False
+    policy_before = client.get("/api/contests/prestart-flag-test/policy").json()["policy"]
+    assert policy_before["has_contest_password"] is False
+
+    bind = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": "prestart-flag-test",
+            "machine_id": "prestart-pc",
+            "platform": "darwin",
+            "hostname": "MAC-PRE",
+            "client_version": "0.2.6",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": now.isoformat(),
+            "dev_student_id": "24125023077",
+            "dev_display_name": "测试员",
+        },
+    )
+    assert bind.status_code == 200, bind.text
+    sid = bind.json()["session_id"]
+    sess_headers = {"Authorization": f"Bearer {bind.json()['session_token']}"}
+    assert bind.json()["signed_policy"]["policy"]["has_contest_password"] is False
+
+    cmds_before = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert cmds_before["has_contest_password"] is False
+
+    # 配置牛客密码后，轮询指令与心跳均动态返回 has_contest_password=True
+    patched = client.patch(
+        "/api/contests/prestart-flag-test",
+        headers=proctor_headers,
+        json={"contest_password": "secret123"},
+    )
+    assert patched.status_code == 200
+    cmds_after = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert cmds_after["has_contest_password"] is True
+
+    # 开赛前的心跳违规与开赛前的 WINDOW_VIOLATION_ENTER 事件不计入异常次数
+    hb = client.post(
+        f"/api/client/sessions/{sid}/heartbeat",
+        headers=sess_headers,
+        json={
+            "client_mono_ms": 5_000,
+            "detector_status": "OK",
+            "visible_count": 3,
+            "active_violations": [{"rule_id": "ai-chat", "process_name": "ChatGPT"}],
+            "chain_seq": 0,
+            "chain_head_hash": "0" * 64,
+        },
+    )
+    assert hb.status_code == 200
+    assert hb.json()["has_contest_password"] is True
+
+    detail_payload = {"rule_id": "ai-chat", "severity": "violation", "process_name": "ChatGPT"}
+    entries = _build_chain(
+        [
+            {
+                "event_type": "WINDOW_VIOLATION_ENTER",
+                "occurred_at": now.isoformat(),
+                "mono_ms": 5_000,
+                "detail": detail_payload,
+            },
+            {
+                "event_type": "WINDOW_VIOLATION_ENTER",
+                "occurred_at": (future_start + timedelta(minutes=1)).isoformat(),
+                "mono_ms": 1_860_000,
+                "detail": detail_payload,
+            },
+        ]
+    )
+    sync = client.post(
+        f"/api/client/sessions/{sid}/sync",
+        headers=sess_headers,
+        json={"entries": entries, "presence_intervals": []},
+    )
+    assert sync.status_code == 200, sync.text
+
+    detail = client.get(f"/api/monitor/sessions/{sid}", headers=proctor_headers).json()
+    assert detail["session"]["active_violations"] == []
+    assert detail["session"]["violation_count"] == 1
+    assert detail["session"]["warn_count"] == 0

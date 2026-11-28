@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from datetime import datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -337,6 +338,16 @@ def _take_pending_commands(db: Session, session_id: str) -> list[dict]:
     return out
 
 
+def _is_before_contest_start(occurred_at: str, contest: Contest | None) -> bool:
+    if contest is None or not occurred_at:
+        return False
+    try:
+        parsed = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return as_utc(parsed) < as_utc(contest.start_at)
+
+
 @router.get("/sessions/{session_id}/commands")
 def poll_client_commands(
     session: ContestSession = Depends(require_client_session),
@@ -351,6 +362,7 @@ def poll_client_commands(
         "commands": commands,
         "precheck_exempted": bool(session.precheck_exempted),
         "contest_allow_precheck_bypass": bool(contest.allow_precheck_bypass) if contest else False,
+        "has_contest_password": bool(contest.contest_password) if contest else False,
     }
 
 
@@ -373,11 +385,14 @@ def client_heartbeat(
             delta_ms = raw_delta
             session.server_presence_ms += delta_ms
 
+    contest_started = contest is None or now >= as_utc(contest.start_at)
+    effective_violations = payload.active_violations if contest_started else []
+
     session.last_heartbeat_at = now
     session.client_mono_ms = max(session.client_mono_ms, payload.client_mono_ms)
     session.detector_status = payload.detector_status
     session.detector_detail = payload.detector_detail
-    session.active_violations_json = json.dumps(payload.active_violations, ensure_ascii=False)
+    session.active_violations_json = json.dumps(effective_violations, ensure_ascii=False)
     clean_windows = [
         {
             "pid": int(w.get("pid") or 0),
@@ -407,7 +422,7 @@ def client_heartbeat(
             client_mono_ms=payload.client_mono_ms,
             detector_status=payload.detector_status,
             visible_count=payload.visible_count,
-            violation_count=len(payload.active_violations),
+            violation_count=len(effective_violations),
             chain_head_hash=payload.chain_head_hash,
             chain_seq=payload.chain_seq,
         )
@@ -422,6 +437,7 @@ def client_heartbeat(
         "pending_commands": pending_commands,
         "precheck_exempted": bool(session.precheck_exempted),
         "contest_allow_precheck_bypass": bool(contest.allow_precheck_bypass) if contest else False,
+        "has_contest_password": bool(contest.contest_password) if contest else False,
     }
 
 
@@ -432,6 +448,7 @@ def sync_client_data(
     db: Session = Depends(get_session),
 ) -> dict:
     """增量同步客户端哈希链事件与客户端单调在场区间（支持断网重连补传）。"""
+    contest = db.get(Contest, session.contest_id)
     existing_seqs = {
         row.seq: row
         for row in db.exec(
@@ -476,10 +493,11 @@ def sync_client_data(
         accepted_events += 1
 
         if event_type == "WINDOW_VIOLATION_ENTER":
-            if detail.get("severity") == "warn":
-                session.warn_count += 1
-            else:
-                session.violation_count += 1
+            if not _is_before_contest_start(occurred_at, contest):
+                if detail.get("severity") == "warn":
+                    session.warn_count += 1
+                else:
+                    session.violation_count += 1
         elif event_type == "CLIENT_EXITED":
             session.status = "exited"
             session.ended_at = utcnow()
