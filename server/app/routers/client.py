@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -35,6 +35,7 @@ from ..models import (
     HeartbeatRecord,
     OfflineReportRecord,
     PresenceIntervalRecord,
+    ProctorCallRecord,
     ScreenshotRecord,
     Team,
     as_utc,
@@ -42,6 +43,7 @@ from ..models import (
 )
 from ..oauth_client import exchange_workshop_oauth_code
 from ..schemas import (
+    CallProctorRequest,
     ClientBindRequest,
     ClientSyncRequest,
     HeartbeatRequest,
@@ -348,6 +350,79 @@ def _is_before_contest_start(occurred_at: str, contest: Contest | None) -> bool:
     return as_utc(parsed) < as_utc(contest.start_at)
 
 
+CALL_PROCTOR_COOLDOWN_SEC = 30
+
+
+def _latest_proctor_call_status(db: Session, session_id: str) -> str | None:
+    """返回该会话最近的呼叫状态：pending / acknowledged（5 分钟内）/ None。"""
+    latest = db.exec(
+        select(ProctorCallRecord)
+        .where(ProctorCallRecord.session_id == session_id)
+        .order_by(ProctorCallRecord.id.desc())  # type: ignore[union-attr]
+    ).first()
+    if latest is None:
+        return None
+    if latest.status == "pending":
+        return "pending"
+    if latest.status == "acknowledged" and latest.acknowledged_at is not None:
+        if utcnow() - as_utc(latest.acknowledged_at) <= timedelta(minutes=5):
+            return "acknowledged"
+    return None
+
+
+@router.post("/sessions/{session_id}/call-proctor", status_code=status.HTTP_201_CREATED)
+def call_proctor(
+    payload: CallProctorRequest | None = None,
+    session: ContestSession = Depends(require_client_session),
+    db: Session = Depends(get_session),
+) -> dict:
+    """参赛端发起呼叫监考，通知监考管理台并发出音频提醒（单会话 30 秒冷却）。"""
+    contest = db.get(Contest, session.contest_id)
+    if session.status != "active" or session.machine_released or session.ended_at is not None:
+        raise HTTPException(status_code=403, detail="参赛会话已失效，请重新登录")
+    if contest is None or utcnow() >= as_utc(contest.end_at):
+        raise HTTPException(status_code=409, detail="比赛已结束")
+
+    now = utcnow()
+    latest = db.exec(
+        select(ProctorCallRecord)
+        .where(ProctorCallRecord.session_id == session.session_id)
+        .order_by(ProctorCallRecord.id.desc())  # type: ignore[union-attr]
+    ).first()
+    if latest is not None:
+        elapsed = (now - as_utc(latest.created_at)).total_seconds()
+        if elapsed < CALL_PROCTOR_COOLDOWN_SEC:
+            remain = max(1, int(CALL_PROCTOR_COOLDOWN_SEC - elapsed + 0.999))
+            raise HTTPException(
+                status_code=429,
+                detail=f"已呼叫监考，请等待监考人员响应（{remain} 秒后可再次呼叫）",
+            )
+
+    team = db.get(Team, session.team_id)
+    note = (payload.note.strip() if payload and payload.note else "")[:200]
+    record = ProctorCallRecord(
+        call_id=f"call-{uuid4().hex[:12]}",
+        contest_id=session.contest_id,
+        session_id=session.session_id,
+        team_code=team.team_code if team else "",
+        team_name=team.team_name if team else "",
+        display_name=session.display_name,
+        note=note,
+        status="pending",
+        created_at=now,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return {
+        "call_id": record.call_id,
+        "status": record.status,
+        "note": record.note,
+        "created_at": as_utc(record.created_at).isoformat().replace("+00:00", "Z"),
+        "cooldown_sec": CALL_PROCTOR_COOLDOWN_SEC,
+    }
+
+
 @router.get("/sessions/{session_id}/commands")
 def poll_client_commands(
     session: ContestSession = Depends(require_client_session),
@@ -363,6 +438,7 @@ def poll_client_commands(
         "precheck_exempted": bool(session.precheck_exempted),
         "contest_allow_precheck_bypass": bool(contest.allow_precheck_bypass) if contest else False,
         "has_contest_password": bool(contest.contest_password) if contest else False,
+        "proctor_call_status": _latest_proctor_call_status(db, session.session_id),
     }
 
 
@@ -438,6 +514,7 @@ def client_heartbeat(
         "precheck_exempted": bool(session.precheck_exempted),
         "contest_allow_precheck_bypass": bool(contest.allow_precheck_bypass) if contest else False,
         "has_contest_password": bool(contest.contest_password) if contest else False,
+        "proctor_call_status": _latest_proctor_call_status(db, session.session_id),
     }
 
 

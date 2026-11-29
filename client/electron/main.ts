@@ -72,6 +72,7 @@ let offlineSince: string | null = null
 let sessionPrecheckExempted = false
 let liveContestAllowBypass: boolean | null = null
 let liveHasContestPassword: boolean | null = null
+let liveProctorCallStatus: 'pending' | 'acknowledged' | null = null
 let screenPermissionProbed = false
 
 function isViolationMonitoringActive(): boolean {
@@ -109,6 +110,10 @@ function handleConnectivityResult(res: RemotePollResult) {
     res.hasContestPassword !== liveHasContestPassword
   ) {
     liveHasContestPassword = res.hasContestPassword
+    changed = true
+  }
+  if (res.proctorCallStatus !== undefined && res.proctorCallStatus !== liveProctorCallStatus) {
+    liveProctorCallStatus = res.proctorCallStatus
     changed = true
   }
 
@@ -233,6 +238,8 @@ function buildRuntimeSnapshot() {
       loaded_policy: loadedEnvelope?.policy ?? null,
       session: null,
       can_copy_contest_password: false,
+      can_call_proctor: false,
+      proctor_call_status: null,
       client_mono_ms: 0,
       latest_scan: latestScan,
       sync: null,
@@ -267,6 +274,8 @@ function buildRuntimeSnapshot() {
     loaded_policy: activePolicy,
     session: st.session,
     can_copy_contest_password: sessionActive && Boolean(st.session_token) && hasContestPassword,
+    can_call_proctor: sessionActive && Boolean(st.session_token) && st.session.mode === 'assisted',
+    proctor_call_status: liveProctorCallStatus,
     client_mono_ms: presenceTracker.getTotalMonoMs(),
     latest_scan: latestScan,
     sync: syncEngine?.getSnapshot() ?? null,
@@ -573,6 +582,40 @@ function registerIpcHandlers() {
     return { contest_password }
   })
 
+  ipcMain.handle('session:call-proctor', async (event, args?: { note?: string }) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== runtimeFrame) {
+      throw new Error('请在竞赛客户端内执行此操作')
+    }
+    const store = auditStore
+    const state = store?.getState()
+    if (!sessionActive || !state?.session_token || state.session.mode !== 'assisted') {
+      throw new Error('当前模式不支持在线呼叫监考，请直接联系现场监考人员')
+    }
+    const apiBase = state.signed_policy.policy.server_policy.api_base_url.replace(/\/+$/, '')
+    const sessionId = encodeURIComponent(state.session.session_id)
+    const response = await fetch(`${apiBase}/api/client/sessions/${sessionId}/call-proctor`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${state.session_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ note: (args?.note || '').trim().slice(0, 200) }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8_000),
+    }).catch(() => {
+      throw new Error('无法连接监考服务，请直接联系现场监考人员')
+    })
+    const result = await readJsonResponse<{
+      call_id: string
+      status: string
+      created_at: string
+      cooldown_sec: number
+    }>(response, '呼叫监考失败，请重试或直接联系现场监考人员')
+    liveProctorCallStatus = 'pending'
+    pushRuntimeState()
+    return result
+  })
+
   ipcMain.handle('policy:list-public', async (_e, args: { apiBaseUrl: string }) => {
     const base = args.apiBaseUrl.trim().replace(/\/+$/, '')
     const controller = new AbortController()
@@ -795,6 +838,7 @@ function registerIpcHandlers() {
       liveHasContestPassword = Boolean(
         signedFromBind?.policy?.has_contest_password ?? policy.has_contest_password,
       )
+      liveProctorCallStatus = null
       const team = bindData.team as {
         team_code: string
         team_name: string
@@ -947,6 +991,7 @@ function registerIpcHandlers() {
       sessionPrecheckExempted = false
       liveContestAllowBypass = null
       liveHasContestPassword = false
+      liveProctorCallStatus = null
       startMonitoringRuntime(loadedEnvelope, store, resumed)
       return buildRuntimeSnapshot()
     },

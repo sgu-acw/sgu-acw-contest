@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertCircle,
   AlertTriangle,
+  BellRing,
   Camera,
   Check,
   Copy,
@@ -12,6 +13,8 @@ import {
   Search,
   ShieldCheck,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-vue-next'
 import { isClientVersionSatisfied, screenshotDelayRange } from '@sgu-acw/contest-protocol/browser'
@@ -25,6 +28,12 @@ import {
   type MonitorOverview,
   type MonitorOverviewItem,
 } from '../api'
+import {
+  isAlertAudioUnlocked,
+  playProctorCallAlert,
+  playTestChime,
+  unlockAlertAudio,
+} from '../lib/alertSound'
 import SessionDetail from './SessionDetail.vue'
 
 type StateFilter = 'all' | 'online' | 'violations' | 'stale' | 'exited' | 'unbound'
@@ -48,8 +57,122 @@ const capturingSid = ref<string | null>(null)
 const capturingAll = ref(false)
 const togglingPolicy = ref<'unregistered' | 'bypass' | null>(null)
 const autoRefresh = ref(true)
+const soundEnabled = ref(localStorage.getItem('contest_dash_sound') !== 'off')
+const audioUnlocked = ref(isAlertAudioUnlocked())
+const audioBlocked = ref(false)
+const acknowledgingCallId = ref<string | null>(null)
+const acknowledgingAll = ref(false)
 const passwordCopied = ref(false)
 let passwordCopiedTimer: number | undefined
+const seenCallIds = new Set<string>()
+let repeatChimeTimer: number | undefined
+const baseDocumentTitle = typeof document !== 'undefined' ? document.title : '竞赛监考工作台 · 算法竞赛工作坊'
+
+const pendingCalls = computed(() => overview.value?.pending_calls ?? [])
+
+async function handleGestureUnlock() {
+  if (audioUnlocked.value) return
+  const unlocked = await unlockAlertAudio()
+  if (unlocked) {
+    audioUnlocked.value = true
+    if (audioBlocked.value && soundEnabled.value && pendingCalls.value.length > 0) {
+      audioBlocked.value = false
+      void playProctorCallAlert()
+    }
+  }
+}
+
+async function toggleSound() {
+  const next = !soundEnabled.value
+  soundEnabled.value = next
+  localStorage.setItem('contest_dash_sound', next ? 'on' : 'off')
+  if (next) {
+    const ok = await playTestChime()
+    audioUnlocked.value = ok
+    audioBlocked.value = !ok
+    if (ok) flash('已开启呼叫提示音并播放测试铃声')
+  } else {
+    audioBlocked.value = false
+    window.clearInterval(repeatChimeTimer)
+    repeatChimeTimer = undefined
+  }
+}
+
+async function enableAndTestAudio() {
+  soundEnabled.value = true
+  localStorage.setItem('contest_dash_sound', 'on')
+  const ok = await playTestChime()
+  audioUnlocked.value = ok
+  audioBlocked.value = !ok
+  if (ok) flash('浏览器提醒音已就绪')
+}
+
+async function triggerCallChime() {
+  if (!soundEnabled.value) return
+  const played = await playProctorCallAlert()
+  audioUnlocked.value = played
+  audioBlocked.value = !played
+}
+
+function syncPendingCallAlerts() {
+  const calls = pendingCalls.value
+  if (typeof document !== 'undefined') {
+    document.title = calls.length > 0 ? `【呼叫监考 (${calls.length})】${baseDocumentTitle}` : baseDocumentTitle
+  }
+
+  let hasNew = false
+  for (const call of calls) {
+    if (!seenCallIds.has(call.call_id)) {
+      seenCallIds.add(call.call_id)
+      hasNew = true
+    }
+  }
+  if (hasNew) {
+    void triggerCallChime()
+  }
+
+  if (calls.length > 0 && soundEnabled.value) {
+    if (repeatChimeTimer === undefined) {
+      repeatChimeTimer = window.setInterval(() => {
+        if (pendingCalls.value.length > 0 && soundEnabled.value) {
+          void triggerCallChime()
+        }
+      }, 15_000)
+    }
+  } else if (repeatChimeTimer !== undefined) {
+    window.clearInterval(repeatChimeTimer)
+    repeatChimeTimer = undefined
+  }
+}
+
+async function acknowledgeCall(callId: string) {
+  if (acknowledgingCallId.value) return
+  acknowledgingCallId.value = callId
+  error.value = ''
+  try {
+    await dashboardApi.acknowledgeCall(callId)
+    await load(true)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '确认呼叫失败'
+  } finally {
+    acknowledgingCallId.value = null
+  }
+}
+
+async function acknowledgeAllCalls() {
+  if (!props.contestSlug || acknowledgingAll.value) return
+  acknowledgingAll.value = true
+  error.value = ''
+  try {
+    await dashboardApi.acknowledgeAllCalls(props.contestSlug)
+    await load(true)
+    flash('已确认本场所有待处理呼叫')
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '批量确认呼叫失败'
+  } finally {
+    acknowledgingAll.value = false
+  }
+}
 
 async function copyContestPassword() {
   const pwd = overview.value?.contest.contest_password
@@ -123,6 +246,7 @@ function riskScore(item: MonitorOverviewItem): number {
   const s = item.session
   if (!s) return 0
   let score = 10
+  if (s.pending_call) score += 2000
   if (s.chain_tampered) score += 1000
   if (s.active_violations.length > 0) score += 500 + s.active_violations.length * 20
   if (s.detector_status === 'ERROR') score += 300
@@ -221,6 +345,7 @@ async function load(silent = false) {
   error.value = ''
   try {
     overview.value = await dashboardApi.overview(props.contestSlug)
+    syncPendingCallAlerts()
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '加载监考总览失败'
   } finally {
@@ -326,21 +451,30 @@ function stateMeta(state: string) {
 watch(
   () => props.contestSlug,
   () => {
+    seenCallIds.clear()
     resetFilters()
     void load()
   },
 )
 
 onMounted(() => {
+  window.addEventListener('pointerdown', handleGestureUnlock, { passive: true })
+  window.addEventListener('keydown', handleGestureUnlock, { passive: true })
   void load()
   timer = window.setInterval(() => {
     if (autoRefresh.value && props.contestSlug) void load(true)
-  }, 10_000)
+  }, 5_000)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', handleGestureUnlock)
+  window.removeEventListener('keydown', handleGestureUnlock)
   window.clearInterval(timer)
+  window.clearInterval(repeatChimeTimer)
   window.clearTimeout(passwordCopiedTimer)
+  if (typeof document !== 'undefined') {
+    document.title = baseDocumentTitle
+  }
 })
 </script>
 
@@ -438,6 +572,34 @@ onBeforeUnmount(() => {
             {{ capturingAll ? '下发中…' : `全员抓拍 (${overview?.summary.online ?? 0})` }}
           </button>
 
+          <button
+            type="button"
+            class="contest-button"
+            :class="audioBlocked && soundEnabled ? 'border-amber-500/60 text-amber-700 dark:text-amber-300' : ''"
+            :title="
+              !soundEnabled
+                ? '呼叫提示音已静音，点击开启并试听'
+                : audioUnlocked
+                  ? '呼叫提示音已开启，点击关闭'
+                  : '点击解锁并试听浏览器呼叫提示音'
+            "
+            @click="audioUnlocked || !soundEnabled ? toggleSound() : enableAndTestAudio()"
+          >
+            <Volume2 v-if="soundEnabled" class="h-3.5 w-3.5" />
+            <VolumeX v-else class="h-3.5 w-3.5 text-muted-foreground" />
+            <span>
+              {{
+                !soundEnabled
+                  ? '提示音已关'
+                  : audioBlocked
+                    ? '点此启用声音'
+                    : audioUnlocked
+                      ? '提示音已开'
+                      : '试听提示音'
+              }}
+            </span>
+          </button>
+
           <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
             <input v-model="autoRefresh" type="checkbox" class="rounded border-input accent-primary" />
             <span>自动刷新</span>
@@ -447,6 +609,76 @@ onBeforeUnmount(() => {
             <RefreshCw class="h-3.5 w-3.5" :class="loading && 'animate-spin'" />
             刷新
           </button>
+        </div>
+      </div>
+
+      <!-- 选手呼叫监考实时提醒区 -->
+      <div
+        v-if="pendingCalls.length > 0"
+        class="space-y-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3.5 text-xs"
+        role="alert"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+            <BellRing class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>收到 {{ pendingCalls.length }} 条选手呼叫监考请求</span>
+            <button
+              v-if="audioBlocked && soundEnabled"
+              type="button"
+              class="rounded border border-amber-500/50 bg-background px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-accent dark:text-amber-200"
+              @click="enableAndTestAudio"
+            >
+              浏览器拦截了声音，点此播放
+            </button>
+          </div>
+          <button
+            v-if="pendingCalls.length > 1"
+            type="button"
+            class="contest-button h-7 text-[11px]"
+            :disabled="acknowledgingAll"
+            @click="acknowledgeAllCalls"
+          >
+            {{ acknowledgingAll ? '处理中…' : '全部已知晓' }}
+          </button>
+        </div>
+
+        <div class="divide-y divide-amber-500/20 rounded-md border border-amber-500/25 bg-background/90">
+          <div
+            v-for="call in pendingCalls"
+            :key="call.call_id"
+            class="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+          >
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono font-semibold text-foreground">{{ call.team_code || '未编号' }}</span>
+                <span class="font-medium text-foreground">{{ call.team_name || call.display_name }}</span>
+                <span class="text-muted-foreground">（{{ call.display_name }}）</span>
+                <span v-if="call.created_at" class="text-[11px] text-muted-foreground">
+                  · {{ formatRelativeTime(call.created_at, now) }}
+                </span>
+              </div>
+              <p v-if="call.note" class="text-[11px] text-muted-foreground">备注：{{ call.note }}</p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                class="contest-button h-7 text-[11px]"
+                @click="openDetail(call.session_id, 'windows')"
+              >
+                <Eye class="h-3 w-3" />
+                查看会话
+              </button>
+              <button
+                type="button"
+                class="contest-button-primary h-7 text-[11px]"
+                :disabled="acknowledgingCallId === call.call_id"
+                @click="acknowledgeCall(call.call_id)"
+              >
+                <Check class="h-3 w-3" />
+                {{ acknowledgingCallId === call.call_id ? '确认中…' : '已知晓' }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -584,6 +816,13 @@ onBeforeUnmount(() => {
                   <span class="select-none inline-flex items-center gap-1.5 font-medium" :class="stateMeta(item.online_state).text">
                     <span class="h-1.5 w-1.5 rounded-full" :class="stateMeta(item.online_state).dot" />
                     {{ stateMeta(item.online_state).label }}
+                  </span>
+                  <span
+                    v-if="item.session?.pending_call"
+                    class="select-none inline-flex items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                  >
+                    <BellRing class="h-2.5 w-2.5" />
+                    呼叫监考
                   </span>
                   <span
                     v-if="item.session?.last_heartbeat_at"

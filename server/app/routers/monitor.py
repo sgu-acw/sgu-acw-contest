@@ -22,6 +22,7 @@ from ..models import (
     HeartbeatRecord,
     OfflineReportRecord,
     PresenceIntervalRecord,
+    ProctorCallRecord,
     ProctorSession,
     ScreenshotRecord,
     Team,
@@ -76,6 +77,32 @@ def contest_overview(
         ).all()
         shot_counts = {str(sid): int(cnt) for sid, cnt in rows}
 
+    pending_call_rows = list(
+        db.exec(
+            select(ProctorCallRecord)
+            .where(
+                ProctorCallRecord.contest_id == contest.id,
+                ProctorCallRecord.status == "pending",
+            )
+            .order_by(ProctorCallRecord.id.desc())  # type: ignore[union-attr]
+        ).all()
+    )
+    pending_calls_payload = [
+        {
+            "call_id": call.call_id,
+            "session_id": call.session_id,
+            "team_code": call.team_code,
+            "team_name": call.team_name,
+            "display_name": call.display_name,
+            "note": call.note,
+            "created_at": _iso_utc(call.created_at),
+        }
+        for call in pending_call_rows
+    ]
+    pending_call_by_session: dict[str, dict] = {}
+    for call_item in pending_calls_payload:
+        pending_call_by_session.setdefault(call_item["session_id"], call_item)
+
     now = utcnow()
     stale_after_sec = max(contest.heartbeat_interval_sec * 3, 30)
 
@@ -87,6 +114,7 @@ def contest_overview(
         "exited": 0,
         "unbound": 0,
         "with_violations": 0,
+        "pending_calls": len(pending_calls_payload),
     }
 
     for team in teams:
@@ -166,6 +194,7 @@ def contest_overview(
                     "chain_seq": sess.chain_seq,
                     "chain_head_hash": sess.chain_head_hash,
                     "chain_tampered": sess.chain_tampered,
+                    "pending_call": pending_call_by_session.get(sess.session_id),
                 },
             }
         )
@@ -188,8 +217,66 @@ def contest_overview(
             "contest_password": contest.contest_password or "",
         },
         "summary": counts,
+        "pending_calls": pending_calls_payload,
         "items": entries,
     }
+
+
+@router.post("/calls/{call_id}/acknowledge")
+def acknowledge_proctor_call(
+    call_id: str,
+    proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """监考人员确认已响应单条选手呼叫。"""
+    record = db.exec(
+        select(ProctorCallRecord).where(ProctorCallRecord.call_id == call_id)
+    ).first()
+    if record is None:
+        raise HTTPException(status_code=404, detail="呼叫记录不存在")
+    if record.status != "acknowledged":
+        record.status = "acknowledged"
+        record.acknowledged_at = utcnow()
+        record.acknowledged_by = proctor.display_name
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+    return {
+        "ok": True,
+        "call_id": record.call_id,
+        "status": record.status,
+        "acknowledged_at": _iso_utc(record.acknowledged_at),
+        "acknowledged_by": record.acknowledged_by,
+    }
+
+
+@router.post("/contests/{slug}/calls/acknowledge-all")
+def acknowledge_all_proctor_calls(
+    slug: str,
+    proctor: ProctorSession = Depends(require_proctor),
+    db: Session = Depends(get_session),
+) -> dict:
+    """批量确认本场赛事当前所有待处理呼叫。"""
+    contest = db.exec(select(Contest).where(Contest.slug == slug)).first()
+    if contest is None:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    assert contest.id is not None
+    rows = list(
+        db.exec(
+            select(ProctorCallRecord).where(
+                ProctorCallRecord.contest_id == contest.id,
+                ProctorCallRecord.status == "pending",
+            )
+        ).all()
+    )
+    now = utcnow()
+    for row in rows:
+        row.status = "acknowledged"
+        row.acknowledged_at = now
+        row.acknowledged_by = proctor.display_name
+        db.add(row)
+    db.commit()
+    return {"ok": True, "acknowledged_count": len(rows)}
 
 
 @router.get("/sessions/{session_id}")

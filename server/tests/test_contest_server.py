@@ -1229,3 +1229,88 @@ def test_has_contest_password_flag_and_prestart_violations_ignored(client, proct
     assert detail["session"]["active_violations"] == []
     assert detail["session"]["violation_count"] == 1
     assert detail["session"]["warn_count"] == 0
+
+
+def test_call_proctor_flow_cooldown_and_acknowledge(client, proctor_headers):
+    contest = _create_sample_contest(client, proctor_headers)
+    _import_sample_team(client, proctor_headers)
+    now = datetime.now(UTC)
+
+    bind = client.post(
+        "/api/client/sessions/bind",
+        json={
+            "contest_slug": contest["slug"],
+            "machine_id": "call-proctor-pc",
+            "platform": "darwin",
+            "hostname": "MAC-CALL",
+            "client_version": "0.2.8",
+            "consent_version": contest["consent_version"],
+            "consent_accepted_at": now.isoformat(),
+            "dev_student_id": "24125023005",
+            "dev_display_name": "张三",
+        },
+    )
+    assert bind.status_code == 200, bind.text
+    sid = bind.json()["session_id"]
+    sess_headers = {"Authorization": f"Bearer {bind.json()['session_token']}"}
+
+    # 初始无呼叫记录
+    cmds0 = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert cmds0["proctor_call_status"] is None
+
+    # 选手发起呼叫监考 -> 201
+    call_resp = client.post(
+        f"/api/client/sessions/{sid}/call-proctor",
+        headers=sess_headers,
+        json={"note": "需要协助检查录屏权限"},
+    )
+    assert call_resp.status_code == 201, call_resp.text
+    call_id = call_resp.json()["call_id"]
+    assert call_resp.json()["status"] == "pending"
+
+    # 30 秒内重复呼叫被 429 拦截
+    repeat = client.post(
+        f"/api/client/sessions/{sid}/call-proctor",
+        headers=sess_headers,
+        json={},
+    )
+    assert repeat.status_code == 429
+
+    # 监考总览收到 pending_calls，且会话条目带有 pending_call
+    overview = client.get(
+        f"/api/monitor/contests/{contest['slug']}/overview",
+        headers=proctor_headers,
+    ).json()
+    assert overview["summary"]["pending_calls"] == 1
+    assert len(overview["pending_calls"]) == 1
+    assert overview["pending_calls"][0]["call_id"] == call_id
+    assert overview["pending_calls"][0]["note"] == "需要协助检查录屏权限"
+    assert overview["items"][0]["session"]["pending_call"]["call_id"] == call_id
+
+    # 客户端轮询可见 pending 状态
+    cmds1 = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert cmds1["proctor_call_status"] == "pending"
+
+    # 监考人员确认已处理
+    ack = client.post(
+        f"/api/monitor/calls/{call_id}/acknowledge",
+        headers=proctor_headers,
+    )
+    assert ack.status_code == 200, ack.text
+    assert ack.json()["status"] == "acknowledged"
+
+    overview_after = client.get(
+        f"/api/monitor/contests/{contest['slug']}/overview",
+        headers=proctor_headers,
+    ).json()
+    assert overview_after["summary"]["pending_calls"] == 0
+    assert overview_after["pending_calls"] == []
+    assert overview_after["items"][0]["session"]["pending_call"] is None
+
+    # 客户端轮询同步感知监考已收到
+    cmds2 = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
+    assert cmds2["proctor_call_status"] == "acknowledged"
+
+    # 删除赛事级联清理呼叫记录不报错
+    deleted = client.delete(f"/api/contests/{contest['slug']}", headers=proctor_headers)
+    assert deleted.status_code == 200, deleted.text

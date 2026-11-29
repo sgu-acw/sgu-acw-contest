@@ -28,6 +28,7 @@ export interface RemotePollResult {
   precheckExempted?: boolean
   contestAllowPrecheckBypass?: boolean
   hasContestPassword?: boolean
+  proctorCallStatus?: 'pending' | 'acknowledged' | null
   error?: string
 }
 
@@ -142,6 +143,7 @@ export class ContestSyncEngine {
         precheck_exempted?: boolean
         contest_allow_precheck_bypass?: boolean
         has_contest_password?: boolean
+        proctor_call_status?: 'pending' | 'acknowledged' | null
       }
       this.serverConnected = true
       this.consecutiveFailures = 0
@@ -156,6 +158,7 @@ export class ContestSyncEngine {
         precheckExempted: data.precheck_exempted,
         contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
         hasContestPassword: data.has_contest_password,
+        proctorCallStatus: data.proctor_call_status ?? null,
       }
     } catch (err) {
       this.serverConnected = false
@@ -187,6 +190,7 @@ export class ContestSyncEngine {
         precheck_exempted?: boolean
         contest_allow_precheck_bypass?: boolean
         has_contest_password?: boolean
+        proctor_call_status?: 'pending' | 'acknowledged' | null
       }
       this.serverConnected = true
       this.consecutiveFailures = 0
@@ -198,6 +202,7 @@ export class ContestSyncEngine {
         precheckExempted: data.precheck_exempted,
         contestAllowPrecheckBypass: data.contest_allow_precheck_bypass,
         hasContestPassword: data.has_contest_password,
+        proctorCallStatus: data.proctor_call_status ?? null,
       }
     } catch (err) {
       this.serverConnected = false

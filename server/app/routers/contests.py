@@ -27,6 +27,7 @@ from ..models import (
     HeartbeatRecord,
     OfflineReportRecord,
     PresenceIntervalRecord,
+    ProctorCallRecord,
     ProctorSession,
     ScreenshotRecord,
     Team,
@@ -396,7 +397,13 @@ def _delete_session_children(db: Session, session_ids: list[str]) -> list[Path]:
     ).all():
         shot_paths.append(Path(shot.storage_path))
         db.delete(shot)
-    for model in (AuditEventRecord, HeartbeatRecord, PresenceIntervalRecord, ClientCommand):
+    for model in (
+        AuditEventRecord,
+        HeartbeatRecord,
+        PresenceIntervalRecord,
+        ClientCommand,
+        ProctorCallRecord,
+    ):
         rows = db.exec(
             select(model).where(model.session_id.in_(session_ids))  # type: ignore[attr-defined]
         ).all()
@@ -432,6 +439,10 @@ def delete_contest(
         db.exec(select(ContestSession).where(ContestSession.contest_id == contest.id)).all()
     )
     shot_paths = _delete_session_children(db, [s.session_id for s in sessions])
+    for call in db.exec(
+        select(ProctorCallRecord).where(ProctorCallRecord.contest_id == contest.id)
+    ).all():
+        db.delete(call)
     for sess in sessions:
         db.delete(sess)
     for team in db.exec(select(Team).where(Team.contest_id == contest.id)).all():

@@ -27,6 +27,7 @@ const api = {
   },
   getContestPassword: () => ipcRenderer.invoke('session:get-contest-password'),
   copyContestPassword: () => ipcRenderer.invoke('session:copy-contest-password'),
+  callProctor: (note?: string) => ipcRenderer.invoke('session:call-proctor', { note }),
   startStandalone: (payload: {
     teamCode: string
     teamName: string

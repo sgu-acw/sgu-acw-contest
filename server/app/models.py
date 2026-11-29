@@ -401,6 +401,25 @@ class ClientCommand(SQLModel, table=True):
     result_screenshot_id: str | None = Field(default=None, max_length=64)
 
 
+class ProctorCallRecord(SQLModel, table=True):
+    """参赛客户端向监考台发起的呼叫求助记录。"""
+
+    __tablename__ = "proctor_calls"
+
+    id: int | None = Field(default=None, primary_key=True)
+    call_id: str = Field(unique=True, index=True, max_length=64)
+    contest_id: int = Field(foreign_key="contests.id", index=True)
+    session_id: str = Field(index=True, max_length=64)
+    team_code: str = Field(default="", max_length=64)
+    team_name: str = Field(default="", max_length=128)
+    display_name: str = Field(default="", max_length=64)
+    note: str = Field(default="", max_length=200)
+    status: str = Field(default="pending", max_length=24, index=True)  # pending | acknowledged
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    acknowledged_at: datetime | None = Field(default=None)
+    acknowledged_by: str = Field(default="", max_length=64)
+
+
 class OfflineReportRecord(SQLModel, table=True):
     __tablename__ = "offline_reports"
 

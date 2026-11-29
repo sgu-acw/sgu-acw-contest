@@ -185,6 +185,10 @@ class PrecheckExemptionRequest(BaseModel):
     exempted: bool = True
 
 
+class CallProctorRequest(BaseModel):
+    note: str = Field(default="", max_length=200)
+
+
 class ReportUploadRequest(BaseModel):
     report: dict[str, Any]
     persist: bool = True

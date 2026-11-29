@@ -70,6 +70,8 @@ export interface ClientRuntimeSnapshot {
   loaded_policy: PolicyBundle | null
   session: ReportSessionMeta | null
   can_copy_contest_password: boolean
+  can_call_proctor?: boolean
+  proctor_call_status?: 'pending' | 'acknowledged' | null
   client_mono_ms: number
   latest_scan: WindowScanResult | null
   sync: SyncStatusSnapshot | null
@@ -115,6 +117,7 @@ export interface ContestClientBridge {
   onWorkshopQr(listener: (qr: { svg: string; expiresAt: string }) => void): () => void
   getContestPassword(): Promise<{ contest_password: string }>
   copyContestPassword(): Promise<{ contest_password: string }>
+  callProctor(note?: string): Promise<{ call_id: string; status: string; created_at: string; cooldown_sec: number }>
   startStandalone(payload: {
     teamCode: string
     teamName: string

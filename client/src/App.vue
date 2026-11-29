@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BellRing,
   Camera,
   Check,
   CheckCircle2,
@@ -111,6 +112,9 @@ const loadingPassword = ref(false)
 const passwordError = ref('')
 const passwordCopied = ref(false)
 const topbarCopyTipOpen = ref(false)
+const topbarCallTipOpen = ref(false)
+const callingProctor = ref(false)
+const callCooldownUntil = ref(0)
 let copyNoticeTimer: number | undefined
 let passwordCopiedTimer: number | undefined
 let passwordFetchSeq = 0
@@ -552,6 +556,43 @@ async function copyContestPassword() {
   }
 }
 
+const callCooldownSec = computed(() =>
+  callCooldownUntil.value > now.value
+    ? Math.ceil((callCooldownUntil.value - now.value) / 1000)
+    : 0,
+)
+
+async function callProctor() {
+  if (!bridge || !runtime.value?.can_call_proctor || callingProctor.value) return
+  if (callCooldownSec.value > 0) {
+    copyNotice.value = {
+      message: `已呼叫监考，请等待响应（${callCooldownSec.value} 秒后可再次呼叫）`,
+      error: false,
+    }
+    return
+  }
+  if (!window.confirm('确认呼叫现场监考人员？\n\n点击确定后将立即通知监考后台并发出提示音。')) {
+    return
+  }
+  callingProctor.value = true
+  copyNotice.value = null
+  window.clearTimeout(copyNoticeTimer)
+  try {
+    const res = await bridge.callProctor()
+    callCooldownUntil.value = Date.now() + (res.cooldown_sec || 30) * 1000
+    copyNotice.value = { message: '已向监考后台发送呼叫通知，请原地等待监考人员响应', error: false }
+    copyNoticeTimer = window.setTimeout(() => {
+      if (copyNotice.value && !copyNotice.value.error) {
+        copyNotice.value = null
+      }
+    }, 5000)
+  } catch (err) {
+    copyNotice.value = { message: formatError(err, '呼叫监考失败，请直接联系现场监考人员'), error: true }
+  } finally {
+    callingProctor.value = false
+  }
+}
+
 async function startOfflineContest() {
   if (!bridge || !consentAcceptedAt.value) return
   busy.value = true
@@ -854,6 +895,56 @@ onBeforeUnmount(() => {
                 <span class="hidden lg:inline">{{ passwordCopied ? '已复制' : '复制密码' }}</span>
               </button>
             </div>
+            <div
+              v-if="runtime.can_call_proctor"
+              class="relative inline-flex items-center"
+              @mouseenter="topbarCallTipOpen = true"
+              @mouseleave="topbarCallTipOpen = false"
+              @focusin="topbarCallTipOpen = true"
+              @focusout="topbarCallTipOpen = false"
+            >
+              <span
+                v-if="topbarCallTipOpen"
+                role="tooltip"
+                class="pointer-events-none absolute right-full top-1/2 z-30 mr-1.5 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground shadow-sm"
+              >
+                {{
+                  runtime.proctor_call_status === 'pending'
+                    ? '已呼叫监考，等待监考人员响应'
+                    : runtime.proctor_call_status === 'acknowledged'
+                      ? '监考人员已收到上次呼叫，可再次呼叫'
+                      : '遇到问题时点击呼叫现场监考'
+                }}
+              </span>
+              <button
+                type="button"
+                class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors disabled:opacity-50"
+                :class="
+                  runtime.proctor_call_status === 'pending'
+                    ? 'bg-amber-500/15 font-medium text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                "
+                :disabled="callingProctor || callCooldownSec > 0"
+                aria-label="呼叫监考"
+                title="呼叫现场监考人员"
+                @click="callProctor"
+              >
+                <BellRing class="h-3.5 w-3.5 shrink-0" />
+                <span class="hidden lg:inline">
+                  {{
+                    callingProctor
+                      ? '呼叫中…'
+                      : runtime.proctor_call_status === 'pending'
+                        ? callCooldownSec > 0
+                          ? `已呼叫 (${callCooldownSec}s)`
+                          : '等待监考'
+                        : runtime.proctor_call_status === 'acknowledged'
+                          ? '监考已收到'
+                          : '呼叫监考'
+                  }}
+                </span>
+              </button>
+            </div>
             <button
               type="button"
               class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors"
@@ -1045,14 +1136,40 @@ onBeforeUnmount(() => {
             {{ policy?.title }} · {{ runtime.session.team_code }} {{ runtime.session.team_name }}（队长 {{ runtime.session.display_name }}）
           </p>
         </div>
-        <button
-          type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
-          @click="toggleSummary(false)"
-        >
-          <Globe class="h-3.5 w-3.5" />
-          返回竞赛浏览器
-        </button>
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            v-if="runtime.can_call_proctor"
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
+            :class="runtime.proctor_call_status === 'pending' ? 'border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300' : 'text-foreground'"
+            :disabled="callingProctor || callCooldownSec > 0"
+            title="呼叫现场监考人员"
+            @click="callProctor"
+          >
+            <BellRing class="h-3.5 w-3.5" />
+            <span>
+              {{
+                callingProctor
+                  ? '呼叫中…'
+                  : runtime.proctor_call_status === 'pending'
+                    ? callCooldownSec > 0
+                      ? `已呼叫 (${callCooldownSec}s)`
+                      : '等待监考响应'
+                    : runtime.proctor_call_status === 'acknowledged'
+                      ? '监考已收到 · 再次呼叫'
+                      : '呼叫监考'
+              }}
+            </span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
+            @click="toggleSummary(false)"
+          >
+            <Globe class="h-3.5 w-3.5" />
+            返回竞赛浏览器
+          </button>
+        </div>
       </div>
 
       <div
@@ -1606,14 +1723,51 @@ onBeforeUnmount(() => {
                 {{ runtime?.session?.team_code }} · {{ runtime?.session?.team_name }}（队长 {{ runtime?.session?.display_name }}）
               </p>
             </div>
-            <button
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent"
-              :disabled="precheckLoading"
-              @click="runPrecheck"
-            >
-              <RefreshCw class="h-3.5 w-3.5" :class="precheckLoading && 'animate-spin'" />
-              重新检测
+            <div class="flex shrink-0 items-center gap-2">
+              <button
+                v-if="runtime?.can_call_proctor"
+                type="button"
+                class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
+                :class="runtime.proctor_call_status === 'pending' ? 'border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-300' : 'text-foreground'"
+                :disabled="callingProctor || callCooldownSec > 0"
+                title="呼叫现场监考人员"
+                @click="callProctor"
+              >
+                <BellRing class="h-3.5 w-3.5" />
+                <span>
+                  {{
+                    callingProctor
+                      ? '呼叫中…'
+                      : runtime.proctor_call_status === 'pending'
+                        ? callCooldownSec > 0
+                          ? `已呼叫 (${callCooldownSec}s)`
+                          : '等待监考'
+                        : runtime.proctor_call_status === 'acknowledged'
+                          ? '监考已收到'
+                          : '呼叫监考'
+                  }}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent"
+                :disabled="precheckLoading"
+                @click="runPrecheck"
+              >
+                <RefreshCw class="h-3.5 w-3.5" :class="precheckLoading && 'animate-spin'" />
+                重新检测
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="copyNotice"
+            class="flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs"
+            :class="copyNotice.error ? 'border-destructive/30 bg-destructive/5 text-destructive' : 'border-border bg-muted/50 text-foreground'"
+          >
+            <span :role="copyNotice.error ? 'alert' : 'status'" class="select-text">{{ copyNotice.message }}</span>
+            <button type="button" class="p-0.5 text-muted-foreground hover:text-foreground" aria-label="关闭提示" @click="copyNotice = null">
+              <X class="h-3.5 w-3.5" />
             </button>
           </div>
 

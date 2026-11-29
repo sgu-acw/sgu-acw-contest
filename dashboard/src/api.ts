@@ -108,6 +108,16 @@ export interface TeamPayload {
   members?: TeamMember[]
 }
 
+export interface ProctorCallItem {
+  call_id: string
+  session_id: string
+  team_code: string
+  team_name: string
+  display_name: string
+  note: string
+  created_at: string | null
+}
+
 export interface MonitorOverviewItem {
   team_code: string
   team_name: string
@@ -145,6 +155,7 @@ export interface MonitorOverviewItem {
     chain_seq: number
     chain_head_hash: string
     chain_tampered: boolean
+    pending_call?: ProctorCallItem | null
   } | null
 }
 
@@ -172,7 +183,9 @@ export interface MonitorOverview {
     exited: number
     unbound: number
     with_violations: number
+    pending_calls?: number
   }
+  pending_calls?: ProctorCallItem[]
   items: MonitorOverviewItem[]
 }
 
@@ -404,6 +417,18 @@ export const dashboardApi = {
     req<{ ok: boolean; session_id: string; precheck_exempted: boolean }>(
       `/api/monitor/sessions/${encodeURIComponent(sessionId)}/precheck-exemption`,
       { method: 'POST', body: JSON.stringify({ exempted }) },
+    ),
+
+  acknowledgeCall: (callId: string) =>
+    req<{ ok: boolean; call_id: string; status: string; acknowledged_at: string | null; acknowledged_by: string }>(
+      `/api/monitor/calls/${encodeURIComponent(callId)}/acknowledge`,
+      { method: 'POST' },
+    ),
+
+  acknowledgeAllCalls: (slug: string) =>
+    req<{ ok: boolean; acknowledged_count: number }>(
+      `/api/monitor/contests/${encodeURIComponent(slug)}/calls/acknowledge-all`,
+      { method: 'POST' },
     ),
 
   verifyReport: (report: Record<string, unknown>, persist = true) =>
