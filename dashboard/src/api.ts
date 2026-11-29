@@ -163,6 +163,7 @@ export interface MonitorOverview {
     client_download_url?: string
     screenshot?: ScreenshotPolicy
     has_contest_password?: boolean
+    contest_password?: string
   }
   summary: {
     total_teams: number

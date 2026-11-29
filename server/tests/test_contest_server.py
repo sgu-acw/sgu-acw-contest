@@ -1178,6 +1178,12 @@ def test_has_contest_password_flag_and_prestart_violations_ignored(client, proct
     assert patched.status_code == 200
     cmds_after = client.get(f"/api/client/sessions/{sid}/commands", headers=sess_headers).json()
     assert cmds_after["has_contest_password"] is True
+    overview = client.get(
+        "/api/monitor/contests/prestart-flag-test/overview",
+        headers=proctor_headers,
+    ).json()
+    assert overview["contest"]["has_contest_password"] is True
+    assert overview["contest"]["contest_password"] == "secret123"
 
     # 开赛前的心跳违规与开赛前的 WINDOW_VIOLATION_ENTER 事件不计入异常次数
     hb = client.post(

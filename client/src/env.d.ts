@@ -113,7 +113,8 @@ export interface ContestClientBridge {
   }): Promise<ClientRuntimeSnapshot>
   cancelWorkshopQr(): Promise<void>
   onWorkshopQr(listener: (qr: { svg: string; expiresAt: string }) => void): () => void
-  copyContestPassword(): Promise<void>
+  getContestPassword(): Promise<{ contest_password: string }>
+  copyContestPassword(): Promise<{ contest_password: string }>
   startStandalone(payload: {
     teamCode: string
     teamName: string

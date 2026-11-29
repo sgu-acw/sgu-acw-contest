@@ -185,6 +185,7 @@ def contest_overview(
             "client_download_url": contest.client_download_url,
             "screenshot": json.loads(contest.screenshot_config_json),
             "has_contest_password": bool(contest.contest_password),
+            "contest_password": contest.contest_password or "",
         },
         "summary": counts,
         "items": entries,

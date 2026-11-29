@@ -25,6 +25,7 @@ const api = {
     ipcRenderer.on('session:workshop-qr', wrapped)
     return () => ipcRenderer.removeListener('session:workshop-qr', wrapped)
   },
+  getContestPassword: () => ipcRenderer.invoke('session:get-contest-password'),
   copyContestPassword: () => ipcRenderer.invoke('session:copy-contest-password'),
   startStandalone: (payload: {
     teamCode: string

@@ -936,15 +936,24 @@ async function saveConsent() {
                       <Eye v-else class="h-3 w-3" />
                       {{ revealPassword ? '隐藏' : '显示' }}
                     </button>
-                    <button
-                      type="button"
-                      class="contest-button-ghost h-6 px-1.5 text-[11px]"
-                      @click="copyText('pwd', displayedContest.contest_password!)"
-                    >
-                      <Check v-if="copiedKey === 'pwd'" class="h-3 w-3" />
-                      <Copy v-else class="h-3 w-3" />
-                      {{ copiedKey === 'pwd' ? '已复制' : '复制' }}
-                    </button>
+                    <div class="group relative inline-flex items-center">
+                      <span
+                        role="tooltip"
+                        class="pointer-events-none invisible absolute bottom-full left-1/2 z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-sm transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                      >
+                        {{ copiedKey === 'pwd' ? '已复制参赛密码' : '点击复制牛客参赛密码' }}
+                      </span>
+                      <button
+                        type="button"
+                        class="contest-button-ghost h-6 px-1.5 text-[11px]"
+                        title="点击复制牛客参赛密码"
+                        @click="copyText('pwd', displayedContest.contest_password!)"
+                      >
+                        <Check v-if="copiedKey === 'pwd'" class="h-3 w-3" />
+                        <Copy v-else class="h-3 w-3" />
+                        {{ copiedKey === 'pwd' ? '已复制' : '复制' }}
+                      </button>
+                    </div>
                   </template>
                   <span v-else class="text-muted-foreground">未设置</span>
                 </dd>

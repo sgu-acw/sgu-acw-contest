@@ -106,6 +106,14 @@ const contestTime = computed(() => {
 })
 const copyingPassword = ref(false)
 const copyNotice = ref<{ message: string; error: boolean } | null>(null)
+const contestPassword = ref('')
+const loadingPassword = ref(false)
+const passwordError = ref('')
+const passwordCopied = ref(false)
+const topbarCopyTipOpen = ref(false)
+let copyNoticeTimer: number | undefined
+let passwordCopiedTimer: number | undefined
+let passwordFetchSeq = 0
 const consentChecked = ref(false)
 const consentAcceptedAt = ref<string | null>(null)
 const resumable = ref<ResumableSessionInfo | null>(null)
@@ -474,13 +482,69 @@ async function loginWithWorkshop(loginMethod?: 'qr') {
   }
 }
 
+async function loadContestPassword(silent = false) {
+  if (!bridge || !runtime.value?.can_copy_contest_password) {
+    contestPassword.value = ''
+    passwordError.value = ''
+    return
+  }
+  const seq = ++passwordFetchSeq
+  loadingPassword.value = true
+  if (!silent) passwordError.value = ''
+  try {
+    const res = await bridge.getContestPassword()
+    if (seq === passwordFetchSeq) {
+      contestPassword.value = res.contest_password
+      passwordError.value = ''
+    }
+  } catch (err) {
+    if (seq === passwordFetchSeq && !silent) {
+      passwordError.value = formatError(err, '暂时无法获取参赛密码，请重试')
+    }
+  } finally {
+    if (seq === passwordFetchSeq) {
+      loadingPassword.value = false
+    }
+  }
+}
+
+watch(
+  () => [runtime.value?.session?.session_id ?? '', Boolean(runtime.value?.can_copy_contest_password)] as const,
+  ([sid, canCopy]) => {
+    if (!sid || !canCopy) {
+      passwordFetchSeq++
+      contestPassword.value = ''
+      passwordError.value = ''
+      return
+    }
+    if (!contestPassword.value) {
+      void loadContestPassword(true)
+    }
+  },
+)
+
 async function copyContestPassword() {
   if (!bridge || !runtime.value?.can_copy_contest_password || copyingPassword.value) return
   copyingPassword.value = true
   copyNotice.value = null
+  window.clearTimeout(copyNoticeTimer)
   try {
-    await bridge.copyContestPassword()
+    const res = await bridge.copyContestPassword()
+    if (res?.contest_password) {
+      contestPassword.value = res.contest_password
+      passwordError.value = ''
+    }
+    passwordCopied.value = true
+    window.clearTimeout(passwordCopiedTimer)
+    passwordCopiedTimer = window.setTimeout(() => {
+      passwordCopied.value = false
+    }, 2200)
     copyNotice.value = { message: '参赛密码已复制至剪贴板', error: false }
+    copyNoticeTimer = window.setTimeout(() => {
+      if (copyNotice.value && !copyNotice.value.error) {
+        copyNotice.value = null
+      }
+    }, 3500)
   } catch (err) {
     copyNotice.value = { message: formatError(err, '复制参赛密码失败，请重试'), error: true }
   } finally {
@@ -536,6 +600,9 @@ async function openContestBrowser() {
 
 function toggleSummary(open: boolean) {
   showSummaryView.value = open
+  if (open && runtime.value?.can_copy_contest_password) {
+    void loadContestPassword(false)
+  }
   syncBrowserBounds()
 }
 
@@ -647,7 +714,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   contestListRequest++
+  passwordFetchSeq++
   window.clearInterval(contestClock)
+  window.clearTimeout(copyNoticeTimer)
+  window.clearTimeout(passwordCopiedTimer)
   unsub?.()
   unsubscribeQr?.()
   if (qrLoginActive.value) void bridge?.cancelWorkshopQr()
@@ -756,18 +826,34 @@ onBeforeUnmount(() => {
 
           <span class="h-3.5 w-px bg-border" />
           <div class="flex items-center gap-0.5">
-            <button
+            <div
               v-if="runtime.can_copy_contest_password"
-              type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-              :disabled="copyingPassword"
-              aria-label="复制参赛密码"
-              title="复制牛客参赛密码"
-              @click="copyContestPassword"
+              class="relative inline-flex items-center"
+              @mouseenter="topbarCopyTipOpen = true"
+              @mouseleave="topbarCopyTipOpen = false"
+              @focusin="topbarCopyTipOpen = true"
+              @focusout="topbarCopyTipOpen = false"
             >
-              <Clipboard class="h-3.5 w-3.5 shrink-0" />
-              <span class="hidden lg:inline">复制密码</span>
-            </button>
+              <span
+                v-if="topbarCopyTipOpen"
+                role="tooltip"
+                class="pointer-events-none absolute right-full top-1/2 z-30 mr-1.5 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground shadow-sm"
+              >
+                {{ passwordCopied ? '已复制参赛密码' : '点击复制牛客参赛密码' }}
+              </span>
+              <button
+                type="button"
+                class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                :disabled="copyingPassword"
+                aria-label="复制牛客参赛密码"
+                title="点击复制牛客参赛密码"
+                @click="copyContestPassword"
+              >
+                <Check v-if="passwordCopied" class="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <Clipboard v-else class="h-3.5 w-3.5 shrink-0" />
+                <span class="hidden lg:inline">{{ passwordCopied ? '已复制' : '复制密码' }}</span>
+              </button>
+            </div>
             <button
               type="button"
               class="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors"
@@ -999,6 +1085,40 @@ onBeforeUnmount(() => {
             <WifiOff v-else class="h-3.5 w-3.5 text-amber-500" />
             {{ runtime.session.mode === 'standalone' ? '离线模式' : runtime.sync?.server_connected ? '已连接' : '待同步' }}
           </p>
+        </div>
+      </div>
+
+      <div
+        v-if="runtime.can_copy_contest_password"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4"
+      >
+        <div class="min-w-0 space-y-1 text-xs">
+          <p class="font-medium text-foreground">牛客参赛密码</p>
+          <p v-if="contestPassword" class="flex items-center gap-2">
+            <code class="select-text rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-sm font-semibold text-foreground">{{ contestPassword }}</code>
+          </p>
+          <p v-else-if="loadingPassword" class="text-[11px] text-muted-foreground">正在获取参赛密码…</p>
+          <p v-else-if="passwordError" class="text-[11px] text-destructive">{{ passwordError }}</p>
+          <p v-else class="text-[11px] text-muted-foreground">点击右侧按钮即可获取并复制参赛密码。</p>
+        </div>
+        <div class="group relative inline-flex shrink-0 items-center gap-2">
+          <span
+            role="tooltip"
+            class="pointer-events-none invisible absolute bottom-full left-1/2 z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-sm transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+          >
+            {{ passwordCopied ? '已复制参赛密码' : '点击复制牛客参赛密码' }}
+          </span>
+          <button
+            type="button"
+            class="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
+            :disabled="copyingPassword"
+            title="点击复制牛客参赛密码"
+            @click="copyContestPassword"
+          >
+            <Check v-if="passwordCopied" class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            <Clipboard v-else class="h-3.5 w-3.5" />
+            <span>{{ passwordCopied ? '已复制' : '复制密码' }}</span>
+          </button>
         </div>
       </div>
 
@@ -1566,6 +1686,37 @@ onBeforeUnmount(() => {
                     @click="requestScreenPermission"
                   >
                     授权 / 前往设置
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="runtime?.can_copy_contest_password" class="flex items-center justify-between gap-3 px-4 py-3">
+                <div class="min-w-0">
+                  <p class="font-medium text-foreground">牛客参赛密码</p>
+                  <p v-if="contestPassword" class="mt-1">
+                    <code class="select-text rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs font-semibold text-foreground">{{ contestPassword }}</code>
+                  </p>
+                  <p v-else class="mt-0.5 text-muted-foreground">
+                    {{ loadingPassword ? '正在获取参赛密码…' : '点击右侧按钮可一键复制参赛密码' }}
+                  </p>
+                </div>
+                <div class="group relative inline-flex shrink-0 items-center">
+                  <span
+                    role="tooltip"
+                    class="pointer-events-none invisible absolute bottom-full right-0 z-20 mb-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-sm transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                  >
+                    {{ passwordCopied ? '已复制参赛密码' : '点击复制牛客参赛密码' }}
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50"
+                    :disabled="copyingPassword"
+                    title="点击复制牛客参赛密码"
+                    @click="copyContestPassword"
+                  >
+                    <Check v-if="passwordCopied" class="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                    <Clipboard v-else class="h-3 w-3" />
+                    <span>{{ passwordCopied ? '已复制' : '复制密码' }}</span>
                   </button>
                 </div>
               </div>

@@ -535,7 +535,7 @@ async function finalizeSessionAndExit(reason: string) {
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle('session:copy-contest-password', async (event) => {
+  async function fetchContestPassword(event: Electron.IpcMainInvokeEvent): Promise<string> {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== runtimeFrame) {
       throw new Error('请在竞赛客户端内执行此操作')
     }
@@ -559,7 +559,18 @@ function registerIpcHandlers() {
     if (!sessionActive || auditStore !== store || event.senderFrame !== runtimeFrame) {
       throw new Error('参赛会话状态已变更，请重试')
     }
-    clipboard.writeText(result.contest_password)
+    return result.contest_password
+  }
+
+  ipcMain.handle('session:get-contest-password', async (event) => {
+    const contest_password = await fetchContestPassword(event)
+    return { contest_password }
+  })
+
+  ipcMain.handle('session:copy-contest-password', async (event) => {
+    const contest_password = await fetchContestPassword(event)
+    clipboard.writeText(contest_password)
+    return { contest_password }
   })
 
   ipcMain.handle('policy:list-public', async (_e, args: { apiBaseUrl: string }) => {

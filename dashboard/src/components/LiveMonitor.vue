@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  Copy,
   Eye,
   Plus,
   RefreshCw,
@@ -47,6 +48,23 @@ const capturingSid = ref<string | null>(null)
 const capturingAll = ref(false)
 const togglingPolicy = ref<'unregistered' | 'bypass' | null>(null)
 const autoRefresh = ref(true)
+const passwordCopied = ref(false)
+let passwordCopiedTimer: number | undefined
+
+async function copyContestPassword() {
+  const pwd = overview.value?.contest.contest_password
+  if (!pwd) return
+  try {
+    await navigator.clipboard.writeText(pwd)
+    passwordCopied.value = true
+    window.clearTimeout(passwordCopiedTimer)
+    passwordCopiedTimer = window.setTimeout(() => {
+      passwordCopied.value = false
+    }, 2000)
+  } catch {
+    error.value = '复制参赛密码失败，请手动选中复制'
+  }
+}
 
 const stateFilter = ref<StateFilter>('all')
 const originFilter = ref<OriginFilter>('all')
@@ -322,6 +340,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearInterval(timer)
+  window.clearTimeout(passwordCopiedTimer)
 })
 </script>
 
@@ -345,9 +364,38 @@ onBeforeUnmount(() => {
           <h2 class="text-base font-semibold tracking-tight text-foreground">
             {{ overview?.contest.title || contestSlug }}
           </h2>
-          <p v-if="contestMetaLine" class="select-none font-mono text-xs text-muted-foreground tabular-nums">
-            {{ contestMetaLine }}
-          </p>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p v-if="contestMetaLine" class="select-none font-mono text-xs text-muted-foreground tabular-nums">
+              {{ contestMetaLine }}
+            </p>
+            <div
+              v-if="overview?.contest.contest_password"
+              class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <span class="select-none">参赛密码：</span>
+              <code class="select-text rounded border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                {{ overview.contest.contest_password }}
+              </code>
+              <div class="group relative inline-flex items-center">
+                <span
+                  role="tooltip"
+                  class="pointer-events-none invisible absolute bottom-full left-1/2 z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-sm transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                >
+                  {{ passwordCopied ? '已复制参赛密码' : '点击复制牛客参赛密码' }}
+                </span>
+                <button
+                  type="button"
+                  class="contest-button-ghost h-6 px-1.5 text-[11px]"
+                  title="点击复制牛客参赛密码"
+                  @click="copyContestPassword"
+                >
+                  <Check v-if="passwordCopied" class="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  <Copy v-else class="h-3 w-3" />
+                  <span>{{ passwordCopied ? '已复制' : '复制' }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
